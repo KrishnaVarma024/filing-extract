@@ -1,0 +1,162 @@
+[
+  {
+    "document": "CATERPILLAR INC 10-Q filed 2026-08-05 (0000018230-26-000046)",
+    "elements": 2701,
+    "parse_errors": {},
+    "repairs": [],
+    "arelle": {
+      "ours": 2692,
+      "theirs": 2692,
+      "agree": 2692,
+      "only_ours": 0,
+      "only_theirs": 0,
+      "only_ours_samples": [],
+      "only_theirs_samples": [],
+      "not_checked_sec_transforms": 9
+    }
+  },
+  {
+    "document": "PFIZER INC 10-K filed 2026-02-26 (0000078003-26-000026)",
+    "elements": 2980,
+    "parse_errors": {},
+    "repairs": [],
+    "arelle": {
+      "ours": 2951,
+      "theirs": 2951,
+      "agree": 2951,
+      "only_ours": 0,
+      "only_theirs": 0,
+      "only_ours_samples": [],
+      "only_theirs_samples": [],
+      "not_checked_sec_transforms": 29
+    }
+  },
+  {
+    "document": "PFIZER INC 10-Q filed 2026-05-05 (0000078003-26-000054)",
+    "elements": 1232,
+    "parse_errors": {},
+    "repairs": [],
+    "arelle": {
+      "ours": 1212,
+      "theirs": 1212,
+      "agree": 1212,
+      "only_ours": 0,
+      "only_theirs": 0,
+      "only_ours_samples": [],
+      "only_theirs_samples": [],
+      "not_checked_sec_transforms": 20
+    }
+  },
+  {
+    "document": "Walmart Inc. 10-K filed 2026-03-13 (0000104169-26-000055)",
+    "elements": 1198,
+    "parse_errors": {},
+    "repairs": [],
+    "arelle": {
+      "ours": 1185,
+      "theirs": 1185,
+      "agree": 1185,
+      "only_ours": 0,
+      "only_theirs": 0,
+      "only_ours_samples": [],
+      "only_theirs_samples": [],
+      "not_checked_sec_transforms": 13
+    }
+  },
+  {
+    "document": "JOHNSON & JOHNSON 10-Q filed 2026-04-22 (0000200406-26-000087)",
+    "elements": 1370,
+    "parse_errors": {},
+    "repairs": [],
+    "arelle": {
+      "ours": 1368,
+      "theirs": 1368,
+      "agree": 1368,
+      "only_ours": 0,
+      "only_theirs": 0,
+      "only_ours_samples": [],
+      "only_theirs_samples": [],
+      "not_checked_sec_transforms": 2
+    }
+  },
+  {
+    "document": "JOHNSON & JOHNSON 10-Q filed 2026-07-23 (0000200406-26-000153)",
+    "elements": 2204,
+    "parse_errors": {},
+    "repairs": [],
+    "arelle": {
+      "ours": 2202,
+      "theirs": 2202,
+      "agree": 2202,
+      "only_ours": 0,
+      "only_theirs": 0,
+      "only_ours_samples": [],
+      "only_theirs_samples": [],
+      "not_checked_sec_transforms": 2
+    }
+  },
+  {
+    "document": "JOHNSON & JOHNSON 10-Q filed 2026-10-21 (0000200406-26-000197)",
+    "elements": 2217,
+    "parse_errors": {},
+    "repairs": [],
+    "arelle": {
+      "ours": 2215,
+      "theirs": 2215,
+      "agree": 2215,
+      "only_ours": 0,
+      "only_theirs": 0,
+      "only_ours_samples": [],
+      "only_theirs_samples": [],
+      "not_checked_sec_transforms": 2
+    }
+  },
+  {
+    "document": "Apple Inc. 10-K filed 2026-11-03 (0000320193-26-000026)",
+    "elements": 1068,
+    "parse_errors": {},
+    "repairs": [],
+    "arelle": {
+      "ours": 1062,
+      "theirs": 1062,
+      "agree": 1062,
+      "only_ours": 0,
+      "only_theirs": 0,
+      "only_ours_samples": [],
+      "only_theirs_samples": [],
+      "not_checked_sec_transforms": 6
+    }
+  },
+  {
+    "document": "MICROSOFT CORP 10-Q filed 2026-01-28 (0001193125-26-027207)",
+    "elements": 1418,
+    "parse_errors": {},
+    "repairs": [],
+    "arelle": {
+      "ours": 1418,
+      "theirs": 1418,
+      "agree": 1418,
+      "only_ours": 0,
+      "only_theirs": 0,
+      "only_ours_samples": [],
+      "only_theirs_samples": [],
+      "not_checked_sec_transforms": 0
+    }
+  },
+  {
+    "document": "MICROSOFT CORP 10-Q filed 2026-04-29 (0001193125-26-191507)",
+    "elements": 1428,
+    "parse_errors": {},
+    "repairs": [],
+    "arelle": {
+      "ours": 1428,
+      "theirs": 1428,
+      "agree": 1428,
+      "only_ours": 0,
+      "only_theirs": 0,
+      "only_ours_samples": [],
+      "only_theirs_samples": [],
+      "not_checked_sec_transforms": 0
+    }
+  }
+]
