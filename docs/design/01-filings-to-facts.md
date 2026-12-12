@@ -10,7 +10,8 @@ the bar for Phase 1 is not "it runs" but "it agrees, fact for fact, with indepen
 same filings, and it refuses what it can't read instead of guessing".
 
 Done when: the parser agrees with Arelle on a sample of real filings; every normalisation rule has
-a test; the fetcher resumes after being killed.
+a test; the fetcher resumes after being killed. All three are met: on a sample of 10 pilot filings,
+17,733 of 17,733 comparable facts agree and none disagree; see "What the pilot showed".
 
 ## What was built
 
@@ -79,11 +80,16 @@ footnote laid out with a table, which reads as prose. **Hidden** facts have no p
 For prose, the scale check asks whether the passage itself states the magnitude the tag applies.
 "$94.0 billion" with scale 9 agrees; "$5.2 million" with scale 9 disagrees, which is a labelling
 error; "$25,000" with scale 3 is unstated, because the passage alone says twenty-five thousand
-dollars and the tag says twenty-five million. That last case is not hypothetical: AEON Biopharma's
-10-Q for September 2023 says its sponsor bought the founder shares "for $25,000", and the tag applies
-scale 3, making the labelled value $25,000,000 (`filing-extract show` on that file, concept
-`ProceedsFromIssuanceInitialPublicOffering`). Phase 2's
-label audit starts from these counts.
+dollars and the tag says twenty-five million. Percentages (scale -2) and basis points (scale -4)
+are checked the same way, a closing parenthesis may sit between number and word ("$(12) million"),
+and zero ("No goodwill was impaired") is its own answer, because zero is zero at any scale. The
+last three rules came from reading the pilot's first results: before them, 146 prose facts looked
+unstated, and almost all were the check's mistakes, not the filings'.
+
+Unstated cases are not hypothetical. AEON Biopharma's 10-Q for September 2023 says its sponsor
+bought the founder shares "for $25,000", and the tag applies scale 3, making the labelled value
+$25,000,000 (`filing-extract show` on that file, concept `ProceedsFromIssuanceInitialPublicOffering`).
+The pilot found another; see below.
 
 ## The fetcher, and why a crash can't corrupt it
 
@@ -136,8 +142,42 @@ covers them for AEON and Microsoft. **A broken copy:** the same project also has
 reasons (unbound prefixes); Arelle reads 60 of them by tolerating the unbound prefixes. That
 difference is deliberate: a guessed namespace would become a gold label.
 
-The Phase 1 gate is the same check on the pilot: `crosscheck --sample 10`, on filings fetched with
-`configs/pilot.json`. Its result goes in `reports/phase1/crosscheck.json`.
+## What the pilot showed
+
+The pilot is every inline 10-K and 10-Q filed in 2026 by ten large companies in ten industries
+(`configs/pilot.json`): 39 filings, because Exxon Mobil's filing list on EDGAR has no third-quarter
+10-Q for 2026. Fetching took 17 seconds: 156.7 MB in 49 requests (ten filing lists and 39
+documents), no retries. The report is `reports/phase1/pilot.md`.
+
+**The parser read everything.** 84,574 numeric tags, 84,574 facts, none refused, no repairs needed.
+On a sample of 10 filings (seed 0), Arelle agrees on 17,733 of 17,733 facts it can read; 83 more
+use the SEC's own number-word rule, which plain Arelle lacks (`reports/phase1/crosscheck.json`).
+
+**The build is reproducible across machines.** The pilot was built on an Apple-silicon Mac and
+again, from the same 39 files, on a Linux x86 machine: `facts.parquet`, `passages.parquet` and
+`report.json` came out byte-identical.
+
+**Most facts aren't in prose.** 78,604 facts (93%) sit in tables, 5,841 (6.9%) in paragraphs,
+57 in footnote-style table cells, 72 in hidden tags. The prose facts fall into 2,109 passages.
+That's the raw material for training examples, and it's much smaller than the tag count suggests:
+Phase 2 sizes the dataset from this, not from 84,574.
+
+**Breakdowns dominate.** 59,344 facts (70%) carry dimensions (by segment, product, geography),
+and 10,961 (13%) use company-specific concepts. A concept list built only from us-gaap totals
+would see a small slice of what filings tag.
+
+**Duplicates are consistent.** 5,040 groups of facts reported more than once, none inconsistent.
+
+**Two kinds of label trouble in prose.** Of 5,898 prose facts, none has a magnitude word that
+contradicts its tag. Thirteen have a scale the text doesn't state:
+
+- Four are ranges ("3 to 5 percent"), where the word is too far from the first number for the check.
+- Eight are Johnson & Johnson's: "property, plant and equipment, net ... of $23,169 and $20,518"
+  means millions, but only by the document's convention. The label is right; the passage alone
+  can't tell a model so. Phase 2 has to decide whether such passages are fair to train and test on.
+- One is a plain labelling error. Microsoft's 10-K filed 2026-07-29 says a trading plan permits an
+  executive "to sell (i) up to 48,700 shares", and tags the number with `scale="6"`: 48.7 billion
+  shares, more than six times the 7.4 billion shares the same filing says are outstanding.
 
 ## Decisions a reviewer may question
 
@@ -158,13 +198,13 @@ The Phase 1 gate is the same check on the pilot: `crosscheck --sample 10`, on fi
   the sentence ("in millions of dollars, 1,234") counts as unstated. It's a filter for an audit,
   not a verdict.
 - **Rate 8 a second.** Under the SEC's 10 with room for clock jitter. Fetching is not the
-  bottleneck: the pilot is about 40 filings.
+  bottleneck: the pilot's 39 filings took 17 seconds.
 
 ## The four questions
 
-**What breaks at 100 times the data?** The pilot is about 40 filings; Phase 2 will want thousands.
+**What breaks at 100 times the data?** The pilot is 39 filings; Phase 2 will want thousands.
 Fetching scales linearly at 8 a second, about 20 minutes per 10,000 requests, and resumes, so
-that's fine. `build` holds every row in memory before writing one Parquet file: at thousands of
+that's fine. Storage does too: the pilot averaged 4 MB a filing, so 4,000 filings is about 16 GB. `build` holds every row in memory before writing one Parquet file: at thousands of
 filings and millions of facts that becomes gigabytes. The fix is writing one Parquet file per
 filing (or a row group per filing) and reading them as a dataset. The parser itself holds one
 document at a time.
@@ -177,8 +217,8 @@ the rest. A corrupted file on disk fails `verify`, because its content no longer
 **How do we know it's correct?** Every format rule, the scale and sign arithmetic, contexts, units,
 prefixes, nested, hidden, nil and duplicate tags have a hand-written case in `tests/fixtures/rules.htm`
 with its expected value. The whole parser is checked against Arelle and the SEC's instance on real
-filings, with zero disagreements on everything both sides read. The passage spans are checked
-character for character.
+filings and a pilot sample, with zero disagreements on everything both sides read. The passage
+spans are checked character for character, and the build is byte-identical across two machines.
 
 **What would we change?** Fetch the SEC's `_htm.xml` alongside each filing, so every filing can be
 checked against the SEC and not just a sample against Arelle. And split `build`'s output per filing
@@ -189,5 +229,7 @@ before Phase 2 multiplies the data.
 - One machine, one process; fetching is sequential, which the rate limit makes the right choice.
 - Only `ix:nonFraction` (numbers). Text facts (`ix:nonNumeric`) are read only for the document's
   type, period and CIK.
-- The development cross-check used four filings, three of them usable; the pilot sample is the
-  real test.
+- The cross-check compares 10 of the 39 pilot filings with Arelle, and 2 development filings with
+  the SEC's own instance. Every filing would be better.
+- The scale check reads only the words right after a number; it can't see a range's shared word
+  or a document-wide "in millions".
