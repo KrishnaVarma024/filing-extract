@@ -152,13 +152,20 @@ def scale_check(text: str, span: tuple[int, int] | None, fact: Fact) -> str:
     "$94.0 billion" tagged with scale 9 agrees; "$94.0 billion" with scale 6 disagrees (a label
     error); "1,234" with scale 6 and no word after it is "unstated": the reader can't know it means
     millions from this passage alone, which matters for what a model can be asked to extract.
+    Percentages (scale -2) and basis points (scale -4) are checked the same way. A negative shown
+    as "$(12) million" has its closing parenthesis between number and word. Zero ("No goodwill was
+    impaired", a dash) is zero at any scale, so it gets its own answer.
     """
     if span is None:
         return "no_span"
+    if fact.value is not None and fact.value == 0:
+        return "zero"
     after = text[span[1]: span[1] + 24]
-    m = re.match(r"\s*(thousand|million|billion|trillion)s?\b", after, re.IGNORECASE)
+    m = re.match(r"\s*\)?\s*(thousand|million|billion|trillion)s?\b", after, re.IGNORECASE)
     if m:
         return "word_agrees" if SCALE_WORDS[m.group(1).lower()] == fact.scale else "word_disagrees"
-    if re.match(r"\s*(%|percent\b)", after, re.IGNORECASE):
+    if re.match(r"\s*\)?\s*(%|percent\b|percentage points?\b)", after, re.IGNORECASE):
         return "percent_agrees" if fact.scale == -2 else "percent_disagrees"
+    if re.match(r"\s*\)?\s*(bps\b|basis points?\b)", after, re.IGNORECASE):
+        return "bp_agrees" if fact.scale == -4 else "bp_disagrees"
     return "plain" if fact.scale == 0 else "unstated"

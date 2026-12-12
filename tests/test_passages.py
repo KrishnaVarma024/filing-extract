@@ -1,4 +1,6 @@
+from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -76,3 +78,26 @@ def test_scale_check(located, fact_id, expected):
     f = by_id[fact_id]
     p = passage_of[f.index]
     assert scale_check(p.text, p.spans[f.index], f) == expected
+
+
+@pytest.mark.parametrize(
+    "text, value, scale, expected",
+    [
+        # Found in the pilot: a negative shown in parentheses puts ")" between number and word.
+        ("were $20 million and $(12) million respectively", "-12000000", 6, "word_agrees"),
+        ("(189) thousand vested", "189000", 3, "word_agrees"),
+        ("an increase of (2.5)% over the year", "-0.025", -2, "percent_agrees"),
+        # Zero is zero whatever the scale: "No goodwill was impaired" tagged with scale 6.
+        ("No goodwill was impaired", "0", 6, "zero"),
+        ("ranges from 3 to 5 percent", "0.03", -2, "unstated"),  # a range: the word is too far away
+        ("reduced interest by 1,076 bps and", "0.1076", -4, "bp_agrees"),
+        ("by approximately two percentage points", "0.02", -2, "percent_agrees"),
+        ("a spread of 45 basis points", "0.0045", -2, "bp_disagrees"),
+    ],
+)
+def test_scale_check_cases_from_the_pilot(text, value, scale, expected):
+    number = {"-12000000": "12", "189000": "189", "-0.025": "2.5", "0": "No", "0.03": "3", "0.1076": "1,076",
+              "0.02": "two", "0.0045": "45"}[value]
+    start = text.index(number)
+    fact = SimpleNamespace(value=Decimal(value), scale=scale)
+    assert scale_check(text, (start, start + len(number)), fact) == expected
