@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Filings, datasets and run artefacts: rebuilt by the commands in the README, never committed
+data/
+runs/
+
+# Your SEC User-Agent (name and email) if you keep it in a file
+.env
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/

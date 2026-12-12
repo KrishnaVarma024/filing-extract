@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A hand-written inline XBRL document with one tag per rule the parser must get right.
+     Every tag has an id the tests refer to; the expected values are in tests/test_ixbrl.py. -->
+<html xmlns="http://www.w3.org/1999/xhtml"
+      xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+      xmlns:ixt="http://www.xbrl.org/inlineXBRL/transformation/2020-02-12"
+      xmlns:ixt-sec="http://www.sec.gov/inlineXBRL/transformation/2015-08-31"
+      xmlns:xbrli="http://www.xbrl.org/2003/instance"
+      xmlns:xbrldi="http://xbrl.org/2006/xbrldi"
+      xmlns:link="http://www.xbrl.org/2003/linkbase"
+      xmlns:xlink="http://www.w3.org/1999/xlink"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xmlns:iso4217="http://www.xbrl.org/2003/iso4217"
+      xmlns:us-gaap="http://fasb.org/us-gaap/2025"
+      xmlns:dei="http://xbrl.sec.gov/dei/2025"
+      xmlns:ex="http://www.example.com/20251231">
+<head><title>rules</title></head>
+<body>
+<div style="display:none">
+  <ix:header>
+    <ix:hidden>
+      <ix:nonNumeric name="dei:DocumentType" contextRef="c-dur" id="d1">10-K</ix:nonNumeric>
+      <ix:nonNumeric name="dei:EntityCentralIndexKey" contextRef="c-dur" id="d2">0000000001</ix:nonNumeric>
+      <ix:nonFraction name="dei:EntityCommonStockSharesOutstanding" contextRef="c-inst" unitRef="shares"
+          decimals="INF" scale="0" format="ixt:num-dot-decimal" id="F12">14,935,826,000</ix:nonFraction>
+    </ix:hidden>
+    <ix:references><link:schemaRef xlink:type="simple" xlink:href="ex-20251231.xsd"/></ix:references>
+    <ix:resources>
+      <xbrli:context id="c-dur">
+        <xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">0000000001</xbrli:identifier></xbrli:entity>
+        <xbrli:period><xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate></xbrli:period>
+      </xbrli:context>
+      <xbrli:context id="c-prior">
+        <xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">0000000001</xbrli:identifier></xbrli:entity>
+        <xbrli:period><xbrli:startDate>2024-01-01</xbrli:startDate><xbrli:endDate>2024-12-31</xbrli:endDate></xbrli:period>
+      </xbrli:context>
+      <xbrli:context id="c-inst">
+        <xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">0000000001</xbrli:identifier></xbrli:entity>
+        <xbrli:period><xbrli:instant>2025-12-31</xbrli:instant></xbrli:period>
+      </xbrli:context>
+      <xbrli:context id="c-dur-copy">
+        <xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">0000000001</xbrli:identifier></xbrli:entity>
+        <xbrli:period><xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate></xbrli:period>
+      </xbrli:context>
+      <xbrli:context id="c-seg">
+        <xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">0000000001</xbrli:identifier>
+          <xbrli:segment><xbrldi:explicitMember dimension="us-gaap:StatementBusinessSegmentsAxis">ex:CloudMember</xbrldi:explicitMember></xbrli:segment>
+        </xbrli:entity>
+        <xbrli:period><xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate></xbrli:period>
+      </xbrli:context>
+      <xbrli:context id="c-bad">
+        <xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">0000000001</xbrli:identifier>
+          <xbrli:segment><xbrldi:explicitMember dimension="zz:UnboundAxis">ex:SomeMember</xbrldi:explicitMember></xbrli:segment>
+        </xbrli:entity>
+        <xbrli:period><xbrli:instant>2025-12-31</xbrli:instant></xbrli:period>
+      </xbrli:context>
+      <xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
+      <xbrli:unit id="shares"><xbrli:measure>xbrli:shares</xbrli:measure></xbrli:unit>
+      <xbrli:unit id="pure"><xbrli:measure>xbrli:pure</xbrli:measure></xbrli:unit>
+      <xbrli:unit id="usdPerShare">
+        <xbrli:divide>
+          <xbrli:unitNumerator><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unitNumerator>
+          <xbrli:unitDenominator><xbrli:measure>xbrli:shares</xbrli:measure></xbrli:unitDenominator>
+        </xbrli:divide>
+      </xbrli:unit>
+    </ix:resources>
+  </ix:header>
+</div>
+
+<!-- Prose: a current and a prior-period figure in one sentence, with magnitude words. -->
+<p id="p-revenue">Revenue was $<ix:nonFraction name="us-gaap:Revenues" contextRef="c-dur" unitRef="usd"
+    decimals="-8" scale="9" format="ixt:num-dot-decimal" id="F1">94.0</ix:nonFraction> billion
+  in 2025,&#160;up&#160;from&#160;$<ix:nonFraction name="us-gaap:Revenues" contextRef="c-prior" unitRef="usd"
+    decimals="-8" scale="9" format="ixt:num-dot-decimal" id="F2">90.1</ix:nonFraction>
+  billion in 2024.</p>
+
+<!-- The same revenue again, stated more precisely: a consistent duplicate of F1 after rounding. -->
+<p id="p-dup">Of total revenue of $<ix:nonFraction name="us-gaap:Revenues" contextRef="c-dur-copy" unitRef="usd"
+    decimals="-6" scale="6" format="ixt:num-dot-decimal" id="F19">94,012</ix:nonFraction> million, most came from products.</p>
+
+<!-- An inconsistent duplicate: the same fact reported as two different numbers. -->
+<p id="p-net">Net income was $<ix:nonFraction name="us-gaap:NetIncomeLoss" contextRef="c-dur" unitRef="usd"
+    decimals="-6" scale="6" format="ixt:num-dot-decimal" id="F20a">1,000</ix:nonFraction> million, or
+  $<ix:nonFraction name="us-gaap:NetIncomeLoss" contextRef="c-dur" unitRef="usd"
+    decimals="-6" scale="6" format="ixt:num-dot-decimal" id="F20b">1,100</ix:nonFraction> million as restated.</p>
+
+<!-- A percentage: shown 16.5, stored as the ratio 0.165 (scale -2). -->
+<p id="p-tax">The effective tax rate was <ix:nonFraction name="us-gaap:EffectiveIncomeTaxRateContinuingOperations"
+    contextRef="c-dur" unitRef="pure" decimals="3" scale="-2" format="ixt:num-dot-decimal" id="F10">16.5</ix:nonFraction>%.</p>
+
+<!-- A number in words, by the SEC's own rule. -->
+<p id="p-seg">The Company has <ix:nonFraction name="us-gaap:NumberOfReportableSegments" contextRef="c-dur"
+    unitRef="pure" decimals="INF" scale="0" format="ixt-sec:numwordsen" id="F11">three</ix:nonFraction> reportable segments.</p>
+
+<!-- A prefix the document chose itself: "gaap" bound to the us-gaap namespace. Still us-gaap. -->
+<p id="p-prefix" xmlns:gaap="http://fasb.org/us-gaap/2025"
+   xmlns:ixt3="http://www.xbrl.org/inlineXBRL/transformation/2015-02-26">Total liabilities were
+  $<ix:nonFraction name="gaap:Liabilities" contextRef="c-inst" unitRef="usd" decimals="-6" scale="6"
+    format="ixt:num-dot-decimal" id="F13">308,030</ix:nonFraction> million and other reserves
+  <ix:nonFraction name="ex:OtherReserves" contextRef="c-inst" unitRef="usd" decimals="0" scale="3"
+    format="ixt3:numcommadecimal" id="F14">1.234,5</ix:nonFraction> thousand euros-equivalent.</p>
+
+<!-- A segment breakdown, tagged twice at once: the outer tag holds the inner one. -->
+<p id="p-nested">Cloud revenue was $<ix:nonFraction name="us-gaap:Revenues" contextRef="c-seg" unitRef="usd"
+    decimals="-6" scale="6" format="ixt:num-dot-decimal" id="F8"><ix:nonFraction name="ex:CloudRevenue"
+    contextRef="c-seg" unitRef="usd" decimals="-6" scale="6" format="ixt:num-dot-decimal"
+    id="F9">12,500</ix:nonFraction></ix:nonFraction> million.</p>
+
+<!-- Magnitude checks: a scale with no word after it, and a word that contradicts the scale. -->
+<p id="p-founder">Founders bought their shares for $<ix:nonFraction name="us-gaap:StockIssuedDuringPeriodValueNewIssues"
+    contextRef="c-prior" unitRef="usd" decimals="0" scale="3" format="ixt:num-dot-decimal" id="F21">25,000</ix:nonFraction>
+  in cash.</p>
+<p id="p-wrong">A charge of $<ix:nonFraction name="us-gaap:RestructuringCharges" contextRef="c-dur" unitRef="usd"
+    decimals="-5" scale="9" format="ixt:num-dot-decimal" id="F22">5.2</ix:nonFraction> million was recorded.</p>
+
+<!-- Tags that must be refused, each with its own reason. -->
+<p id="p-errors">Broken:
+  <ix:nonFraction name="us-gaap:Assets" contextRef="c-nope" unitRef="usd" decimals="0" id="F15">1</ix:nonFraction>
+  <ix:nonFraction name="us-gaap:Assets" contextRef="c-inst" unitRef="usd" decimals="0" format="ixt:num-roman" id="F16">XII</ix:nonFraction>
+  <ix:nonFraction name="us-gaap:Assets" contextRef="c-inst" unitRef="usd" decimals="0" format="ixt:num-dot-decimal" id="F17">12a</ix:nonFraction>
+  <ix:nonFraction name="us-gaap:Assets" contextRef="c-bad" unitRef="usd" decimals="0" id="F18">5</ix:nonFraction>
+  <ix:nonFraction name="nope:Assets" contextRef="c-inst" unitRef="usd" decimals="0" id="F24">5</ix:nonFraction>
+  <ix:nonFraction name="us-gaap:Assets" contextRef="c-inst" unitRef="eur" decimals="0" id="F25">5</ix:nonFraction>
+</p>
+
+<table>
+  <tr><td>(In millions, except per-share amounts)</td><td>2025</td></tr>
+  <tr><td>Other income/(expense), net</td>
+      <td>(<ix:nonFraction name="us-gaap:NonoperatingIncomeExpense" contextRef="c-dur" unitRef="usd"
+          decimals="-6" scale="6" sign="-" format="ixt:num-dot-decimal" id="F3">279</ix:nonFraction>)</td></tr>
+  <tr><td>Repurchases of common stock</td>
+      <td>(<ix:nonFraction name="us-gaap:PaymentsForRepurchaseOfCommonStock" contextRef="c-dur" unitRef="usd"
+          decimals="-6" scale="6" format="ixt:num-dot-decimal" id="F4">86,390</ix:nonFraction>)</td></tr>
+  <tr><td>Diluted earnings per share</td>
+      <td>$<ix:nonFraction name="us-gaap:EarningsPerShareDiluted" contextRef="c-dur" unitRef="usdPerShare"
+          decimals="2" scale="0" format="ixt:num-dot-decimal" id="F5">8.98</ix:nonFraction></td></tr>
+  <tr><td>Impairment</td>
+      <td><ix:nonFraction name="us-gaap:GoodwillImpairmentLoss" contextRef="c-dur" unitRef="usd"
+          decimals="-6" scale="6" sign="-" format="ixt:fixed-zero" id="F6">—</ix:nonFraction></td></tr>
+  <tr><td>Commitments and contingencies</td>
+      <td><ix:nonFraction name="us-gaap:CommitmentsAndContingencies" contextRef="c-inst" unitRef="usd"
+          xsi:nil="true" id="F7"/></td></tr>
+  <tr><td>(1)</td><td>Includes a one-time payment of $<ix:nonFraction name="us-gaap:PaymentsForLegalSettlements"
+      contextRef="c-dur" unitRef="usd" decimals="-6" scale="6" format="ixt:num-dot-decimal" id="F23">1,200</ix:nonFraction>
+      million to settle the litigation described in the note on legal proceedings, which the Company paid in the
+      fourth quarter of the year from existing cash.</td></tr>
+</table>
+</body>
+</html>

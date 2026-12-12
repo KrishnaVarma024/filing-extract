@@ -1,0 +1,18 @@
+{
+  "description": "Phase 1 pilot: ten large filers from ten industries, every inline-XBRL 10-K and 10-Q filed in 2026. Large accelerated filers have tagged inline since 2019, so every filing here is inline XBRL. Phase 2 replaces this with the full company list and the splits.",
+  "forms": ["10-K", "10-Q"],
+  "since": "2026-01-01",
+  "until": "2026-12-31",
+  "companies": [
+    {"cik": 320193, "ticker": "AAPL", "name": "Apple", "industry": "consumer hardware"},
+    {"cik": 789019, "ticker": "MSFT", "name": "Microsoft", "industry": "software"},
+    {"cik": 19617, "ticker": "JPM", "name": "JPMorgan Chase", "industry": "banking"},
+    {"cik": 34088, "ticker": "XOM", "name": "Exxon Mobil", "industry": "oil and gas"},
+    {"cik": 200406, "ticker": "JNJ", "name": "Johnson & Johnson", "industry": "healthcare"},
+    {"cik": 104169, "ticker": "WMT", "name": "Walmart", "industry": "retail"},
+    {"cik": 21344, "ticker": "KO", "name": "Coca-Cola", "industry": "beverages"},
+    {"cik": 18230, "ticker": "CAT", "name": "Caterpillar", "industry": "machinery"},
+    {"cik": 78003, "ticker": "PFE", "name": "Pfizer", "industry": "pharmaceuticals"},
+    {"cik": 1403161, "ticker": "V", "name": "Visa", "industry": "payments"}
+  ]
+}
