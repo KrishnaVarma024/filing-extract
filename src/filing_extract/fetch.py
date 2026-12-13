@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -28,18 +29,26 @@ class FetchReport:
     skipped: int = 0
     fetched: int = 0
     bytes: int = 0
+    skipped_by_reason: Counter = field(default_factory=Counter)  # filings left out of the listing
     missing: list[str] = field(default_factory=list)  # 404: listed by the SEC but not there
     failed: list[str] = field(default_factory=list)  # broke mid-download; the next run retries
+    instances: int = 0  # SEC instances fetched (with_instance)
+    missing_instances: list[str] = field(default_factory=list)
     leftovers_cleaned: int = 0
     requests: int = 0
     retries: int = 0
     seconds: float = 0.0
 
 
+class WrongCompany(RuntimeError):
+    """The CIK in the config belongs to a company without the configured ticker."""
+
+
 def load_pilot(path: str | Path) -> dict:
     cfg = json.loads(Path(path).read_text())
     return {
         "ciks": [int(c["cik"]) for c in cfg["companies"]],
+        "tickers": {int(c["cik"]): c["ticker"] for c in cfg["companies"] if c.get("ticker")},
         "forms": set(cfg["forms"]),
         "since": cfg["since"],
         "until": cfg["until"],
@@ -56,6 +65,8 @@ def run(
     data_base: str = edgar.DATA_BASE,
     archives_base: str = edgar.ARCHIVES_BASE,
     log=print,
+    tickers: dict[int, str] | None = None,
+    with_instance: bool = False,
 ) -> FetchReport:
     t0 = time.monotonic()
     rep = FetchReport(companies=len(ciks))
@@ -63,28 +74,46 @@ def run(
     if rep.leftovers_cleaned:
         log(f"discarded {rep.leftovers_cleaned} partial download(s) from an interrupted run")
     for cik in ciks:
-        name, filings = edgar.list_filings(client, cik, forms, since, until, base=data_base)
+        listing = edgar.list_filings(client, cik, forms, since, until, base=data_base)
+        expected = (tickers or {}).get(cik)
+        if expected and expected.upper() not in {t.upper() for t in listing.tickers}:
+            raise WrongCompany(f"CIK {cik} is {listing.company!r} (tickers {listing.tickers}), not {expected}")
+        name, filings = listing.company, listing.filings
         rep.listed += len(filings)
+        rep.skipped_by_reason.update(listing.skipped)
         todo = [f for f in filings if not store.have(f["accession"])]
         rep.skipped += len(filings) - len(todo)
-        log(f"{name or cik}: {len(filings)} filings, {len(filings) - len(todo)} already here")
-        for f in todo:
+        left_out = ", ".join(f"{n} {k}" for k, n in sorted(listing.skipped.items()))
+        log(f"{name or cik}: {len(filings)} filings, {len(filings) - len(todo)} already here"
+            + (f"; left out: {left_out}" if left_out else ""))
+        for f in filings:
             f["url"] = edgar.document_url(cik, f["accession"], f["primary_document"], base=archives_base)
-            try:
-                body = client.stream(f["url"])
-                if body is None:
-                    rep.missing.append(f["accession"])
-                    log(f"  {f['accession']} {f['form']}: not found (404)")
+            if f in todo:
+                try:
+                    body = client.stream(f["url"])
+                    if body is None:
+                        rep.missing.append(f["accession"])
+                        log(f"  {f['accession']} {f['form']}: not found (404)")
+                        continue
+                    stored = store.write(body)
+                except httpx.HTTPError as e:
+                    rep.failed.append(f["accession"])
+                    log(f"  {f['accession']} {f['form']}: failed mid-download ({type(e).__name__}); rerun to retry")
                     continue
-                stored = store.write(body)
-            except httpx.HTTPError as e:
-                rep.failed.append(f["accession"])
-                log(f"  {f['accession']} {f['form']}: failed mid-download ({type(e).__name__}); rerun to retry")
-                continue
-            store.record(f, stored)
-            rep.fetched += 1
-            rep.bytes += stored.bytes
-            log(f"  {f['accession']} {f['form']} {f['filing_date']}: {stored.bytes / 1e6:.1f} MB")
+                store.record(f, stored)
+                rep.fetched += 1
+                rep.bytes += stored.bytes
+                log(f"  {f['accession']} {f['form']} {f['filing_date']}: {stored.bytes / 1e6:.1f} MB")
+            if with_instance and not store.instance(f["accession"]):
+                try:
+                    body = client.stream(edgar.instance_url(f["url"]))
+                    if body is None:
+                        rep.missing_instances.append(f["accession"])
+                        continue
+                    store.record_instance(f["accession"], store.write(body, suffix=".xml"))
+                    rep.instances += 1
+                except httpx.HTTPError:
+                    rep.failed.append(f["accession"] + " (instance)")
     rep.requests, rep.retries = client.requests, client.retries
     rep.seconds = round(time.monotonic() - t0, 1)
     return rep
@@ -100,8 +129,9 @@ def main(args) -> int:
     store = Store(Path(args.data_dir) / "raw")
     try:
         rep = run(client, store, sel["ciks"], sel["forms"], sel["since"], sel["until"],
-                  data_base=args.data_base_url, archives_base=args.archives_base_url)
-    except edgar.EdgarRefused as e:
+                  data_base=args.data_base_url, archives_base=args.archives_base_url, tickers=sel.get("tickers"),
+                  with_instance=args.with_instance)
+    except (edgar.EdgarRefused, WrongCompany) as e:
         print(f"stopped: {e}", file=sys.stderr)
         return 2
     finally:

@@ -360,6 +360,12 @@ def parse(source: str | Path | bytes) -> ParsedDocument:
             errors.add("bad_sign", el, f"sign={sign!r}")
             continue
 
+        if not is_nil and el.get("decimals") is None:
+            # XBRL 2.1 requires decimals or precision on every non-nil number; EDGAR filings use decimals.
+            # Without it we can't judge duplicates, so refuse rather than assume the value is exact.
+            errors.add("missing_decimals", el, "no decimals attribute on a non-nil number")
+            continue
+
         value = None
         if not is_nil:
             try:

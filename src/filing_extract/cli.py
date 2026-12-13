@@ -41,7 +41,7 @@ def _verify(args) -> int:
 def _build(args) -> int:
     from . import build
 
-    s = build.run(args.data_dir, args.report)
+    s = build.run(args.data_dir, args.report, jobs=args.jobs, title=args.title)
     t = s["totals"]
     print(f"{s['filings']} filings: {t.get('facts', 0):,} facts from {t.get('numeric_tags', 0):,} numeric tags, "
           f"{sum(s['errors'].values()):,} refused; {t.get('prose_passages', 0):,} prose passages")
@@ -72,6 +72,18 @@ def _crosscheck(args) -> int:
 
     files = list(args.files)
     labels: list[str | None] = [None] * len(files)
+    instances = list(args.instance or [])
+    if args.all_instances:
+        store = Store(Path(args.data_dir) / "raw")
+        try:
+            for r in store.rows():
+                if r.get("instance_sha256"):
+                    files.append(str(store.path(r["sha256"])))
+                    instances.append(str(store.path(r["instance_sha256"], ".xml")))
+                    labels.append(f"{r['company'] or r['cik']} {r['form']} filed {r['filing_date']} ({r['accession']})")
+        finally:
+            store.close()
+        args.no_arelle = True  # this mode is the SEC check; run Arelle with --sample
     if args.sample:
         store = Store(Path(args.data_dir) / "raw")
         try:
@@ -85,7 +97,7 @@ def _crosscheck(args) -> int:
     if not files:
         print("give files, or --sample N to check N fetched filings", file=sys.stderr)
         return 2
-    return crosscheck.main(files, args.instance, not args.no_arelle, args.out, labels)
+    return crosscheck.main(files, instances, not args.no_arelle, args.out, labels)
 
 
 def parser() -> argparse.ArgumentParser:
@@ -101,6 +113,7 @@ def parser() -> argparse.ArgumentParser:
     f.add_argument("--until", default="2026-12-31")
     f.add_argument("--data-dir", default="data")
     f.add_argument("--rate", type=float, default=8.0, help="requests per second (the SEC allows at most 10)")
+    f.add_argument("--with-instance", action="store_true", help="also fetch the SEC's extracted instance (_htm.xml)")
     # For tests: point both hosts at a local server.
     f.add_argument("--data-base-url", default=edgar.DATA_BASE, help=argparse.SUPPRESS)
     f.add_argument("--archives-base-url", default=edgar.ARCHIVES_BASE, help=argparse.SUPPRESS)
@@ -112,7 +125,9 @@ def parser() -> argparse.ArgumentParser:
 
     b = sub.add_parser("build", help="parse every downloaded filing into facts and passages")
     b.add_argument("--data-dir", default="data")
-    b.add_argument("--report", default="reports/phase1/pilot.md")
+    b.add_argument("--report", default="reports/phase2/build.md", help="readable report to write (committed)")
+    b.add_argument("--title", default="Filings to facts")
+    b.add_argument("--jobs", type=int, default=0, help="worker processes (default: one per CPU)")
     b.set_defaults(func=_build)
 
     s = sub.add_parser("show", help="print the facts in one inline XBRL document")
@@ -124,6 +139,7 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("files", nargs="*")
     c.add_argument("--instance", action="append", help="the SEC's <document>_htm.xml, one per file, in order")
     c.add_argument("--sample", type=int, default=0, help="also check N fetched filings, chosen with --seed")
+    c.add_argument("--all-instances", action="store_true", help="check every filing whose SEC instance was fetched")
     c.add_argument("--seed", type=int, default=0)
     c.add_argument("--data-dir", default="data")
     c.add_argument("--no-arelle", action="store_true")

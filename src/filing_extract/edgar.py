@@ -16,6 +16,7 @@ import os
 import random
 import re
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
@@ -130,33 +131,60 @@ def document_url(cik: int, accession: str, document: str, base: str = ARCHIVES_B
     return f"{base}/Archives/edgar/data/{cik}/{accession.replace('-', '')}/{document}"
 
 
+def instance_url(document_url: str) -> str:
+    """EDGAR's extracted XBRL instance for an inline document: aapl-20260926.htm -> aapl-20260926_htm.xml."""
+    base, dot, ext = document_url.rpartition(".")
+    return f"{base}_{ext}.xml"
+
+
 def _columns_to_rows(cols: dict) -> list[dict]:
     keys = list(cols)
     return [dict(zip(keys, values)) for values in zip(*(cols[k] for k in keys))]
 
 
+@dataclass
+class Listing:
+    company: str
+    tickers: list[str]
+    filings: list[dict]
+    skipped: Counter  # reason -> how many filings were left out, so nothing disappears silently
+
+
+def _reason(row: dict, forms: set[str], since: str, until: str) -> str | None:
+    """Why a filing is left out, or None to keep it."""
+    form = row["form"]
+    if form not in forms:
+        return "amendment" if form.endswith("/A") and form[:-2] in forms else "other_form"
+    if not since <= row["filingDate"] <= until:
+        return "outside_dates"
+    if row.get("isInlineXBRL") != 1:
+        return "not_inline"
+    return None
+
+
 def list_filings(
     client: Client, cik: int, forms: set[str], since: str, until: str, base: str = DATA_BASE
-) -> tuple[str, list[dict]]:
-    """The company's name and its inline-XBRL filings of the given forms filed in [since, until].
+) -> Listing:
+    """The company's inline-XBRL filings of the given forms filed in [since, until], and what was left out.
 
     The submissions file lists the most recent filings (at least a year's, or 1,000); older ones
-    are in extra pages named in `files`. Large companies file many insider-trading forms, so a
-    2-year window can reach into those pages, and we read them when their date range overlaps.
+    are in extra pages named in `files`, which we read when their date range overlaps ours.
     """
     data = client.get_json(submissions_url(cik, base))
     rows = _columns_to_rows(data["filings"]["recent"])
     for page in data["filings"].get("files", []):
         if page["filingTo"] >= since and page["filingFrom"] <= until:
             rows += _columns_to_rows(client.get_json(f"{base}/submissions/{page['name']}"))
-    chosen = [
-        {
+    chosen, skipped = [], Counter()
+    for r in rows:
+        reason = _reason(r, forms, since, until)
+        if reason:
+            skipped[reason] += 1
+            continue
+        chosen.append({
             "accession": r["accessionNumber"], "cik": cik, "company": data.get("name"), "form": r["form"],
             "filing_date": r["filingDate"], "report_date": r.get("reportDate") or None,
             "primary_document": r["primaryDocument"],
-        }
-        for r in rows
-        if r["form"] in forms and since <= r["filingDate"] <= until and r.get("isInlineXBRL") == 1
-    ]
+        })
     chosen.sort(key=lambda r: (r["filing_date"], r["accession"]))
-    return data.get("name", ""), chosen
+    return Listing(data.get("name", ""), list(data.get("tickers") or []), chosen, skipped)

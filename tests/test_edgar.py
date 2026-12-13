@@ -92,12 +92,22 @@ def test_list_filings_filters_and_reads_older_pages():
         seen.append(request.url.path)
         return httpx.Response(200, json=pages[request.url.path])
 
-    name, rows = edgar.list_filings(client(handler), 1, {"10-K", "10-Q"}, "2025-06-01", "2026-12-31")
+    listing = edgar.list_filings(client(handler), 1, {"10-K", "10-Q"}, "2025-06-01", "2026-12-31")
+    name, rows = listing.company, listing.filings
     assert name == "Example Corp"
     # Kept: inline 10-K and 10-Q in range, oldest first. Dropped: the Form 4 and 8-K (other forms),
     # the 2026-08 10-Q (not inline XBRL), the 2024 10-Q (before the range).
     assert [(r["form"], r["filing_date"]) for r in rows] == [("10-Q", "2025-11-01"), ("10-K", "2026-02-01"), ("10-Q", "2026-05-01")]
     assert len(seen) == 2
+    # Nothing disappears silently: every row that wasn't kept is counted under a reason.
+    assert listing.skipped == {"other_form": 2, "not_inline": 1, "outside_dates": 1}
+    assert len(rows) + sum(listing.skipped.values()) == 7
+
+
+def test_amendments_are_counted_separately():
+    sub = {"name": "E", "filings": {"files": [], "recent": _submissions(["10-K/A", "10-Q/A", "S-1"], ["2026-02-01"] * 3)}}
+    listing = edgar.list_filings(client(lambda r: httpx.Response(200, json=sub)), 1, {"10-K", "10-Q"}, "2026-01-01", "2026-12-31")
+    assert listing.filings == [] and listing.skipped == {"amendment": 2, "other_form": 1}
 
 
 def test_older_pages_outside_the_range_are_not_fetched():

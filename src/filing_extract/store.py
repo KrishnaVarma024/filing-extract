@@ -58,12 +58,17 @@ class Store:
         self.db = sqlite3.connect(self.root / "index.sqlite")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        # Migration: indexes made before instances were fetched lack the column. Add it, never rebuild.
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(filings)")}
+        if "instance_sha256" not in columns:
+            with self.db:
+                self.db.execute("ALTER TABLE filings ADD COLUMN instance_sha256 TEXT")
 
     def close(self) -> None:
         self.db.close()
 
-    def path(self, sha256: str) -> Path:
-        return self.objects / sha256[:2] / f"{sha256}.htm"
+    def path(self, sha256: str, suffix: str = ".htm") -> Path:
+        return self.objects / sha256[:2] / f"{sha256}{suffix}"
 
     def clean_tmp(self) -> int:
         """Delete partial downloads a killed run left behind. Returns how many there were."""
@@ -72,7 +77,7 @@ class Store:
             p.unlink(missing_ok=True)
         return len(leftovers)
 
-    def write(self, chunks: Iterable[bytes]) -> Stored:
+    def write(self, chunks: Iterable[bytes], suffix: str = ".htm") -> Stored:
         """Stream chunks to disk, hashing as we go; the file appears under its hash only when complete."""
         tmp = self.tmp / f"{uuid.uuid4().hex}.part"
         digest, size = hashlib.sha256(), 0
@@ -85,7 +90,7 @@ class Store:
                 f.flush()
                 os.fsync(f.fileno())
             sha = digest.hexdigest()
-            final = self.path(sha)
+            final = self.path(sha, suffix)
             final.parent.mkdir(parents=True, exist_ok=True)
             os.replace(tmp, final)
             _fsync_dir(final.parent)
@@ -105,11 +110,20 @@ class Store:
     def record(self, row: dict, stored: Stored) -> None:
         with self.db:
             self.db.execute(
-                "INSERT OR REPLACE INTO filings VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO filings (accession, cik, company, form, filing_date, report_date, "
+                "primary_document, url, sha256, bytes, fetched_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (row["accession"], row["cik"], row.get("company"), row["form"], row["filing_date"],
                  row.get("report_date"), row["primary_document"], row["url"], stored.sha256, stored.bytes,
                  datetime.now(UTC).isoformat(timespec="seconds")),
             )
+
+    def instance(self, accession: str) -> str | None:
+        row = self.db.execute("SELECT instance_sha256 FROM filings WHERE accession = ?", (accession,)).fetchone()
+        return row[0] if row else None
+
+    def record_instance(self, accession: str, stored: Stored) -> None:
+        with self.db:
+            self.db.execute("UPDATE filings SET instance_sha256 = ? WHERE accession = ?", (stored.sha256, accession))
 
     def rows(self) -> list[dict]:
         cur = self.db.execute("SELECT * FROM filings ORDER BY cik, filing_date, accession")

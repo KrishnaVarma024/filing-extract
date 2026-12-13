@@ -32,7 +32,7 @@ def body(i):
 
 
 def submissions():
-    return {"name": "Example Corp", "filings": {"files": [], "recent": {
+    return {"name": "Example Corp", "tickers": ["EXMP"], "filings": {"files": [], "recent": {
         "accessionNumber": [accession(i) for i in range(N_DOCS)],
         "filingDate": [f"2026-0{1 + i % 9}-15" for i in range(N_DOCS)],
         "reportDate": ["2025-12-31"] * N_DOCS, "form": ["10-Q"] * N_DOCS,
@@ -52,6 +52,9 @@ def fake_client(requests, fail_once=()):
         requests.append(request.url.path)
         if request.url.path.endswith(".json"):
             return httpx.Response(200, json=submissions())
+        if request.url.path.endswith("_htm.xml"):
+            i = int(request.url.path.rsplit("doc", 1)[1].split("_")[0])
+            return httpx.Response(404) if i == 0 else httpx.Response(200, content=b"<xbrl>%d</xbrl>" % i)
         i = doc_index(request.url.path)
         if i in fail_once and i not in failed:
             failed.add(i)
@@ -206,3 +209,48 @@ def test_fetch_refuses_to_start_without_a_user_agent(tmp_path):
                        env=env, capture_output=True, text=True)
     assert r.returncode != 0 and "SEC_USER_AGENT" in r.stderr
     assert not (tmp_path / "raw").exists()  # refused before touching anything
+
+
+def test_a_cik_that_belongs_to_another_company_stops_the_run(tmp_path):
+    requests = []
+    store = Store(tmp_path / "raw")
+    try:
+        with pytest.raises(fetch.WrongCompany, match="not MSFT"):
+            fetch.run(fake_client(requests), store, [1], {"10-Q"}, "2026-01-01", "2026-12-31",
+                      log=lambda m: None, tickers={1: "MSFT"})
+    finally:
+        store.close()
+    assert requests == ["/submissions/CIK0000000001.json"]  # stopped before downloading anything
+
+
+def test_with_instance_fetches_and_records_each_instance(tmp_path):
+    requests = []
+    store = Store(tmp_path / "raw")
+    try:
+        rep = fetch.run(fake_client(requests), store, [1], {"10-Q"}, "2026-01-01", "2026-12-31",
+                        log=lambda m: None, with_instance=True)
+        assert rep.instances == N_DOCS - 1 and rep.missing_instances == [accession(0)]
+        sha = store.instance(accession(2))
+        assert store.path(sha, ".xml").read_bytes() == b"<xbrl>2</xbrl>"
+        again = fetch.run(fake_client(requests), store, [1], {"10-Q"}, "2026-01-01", "2026-12-31",
+                          log=lambda m: None, with_instance=True)
+        assert again.instances == 0 and again.fetched == 0  # only the missing one is asked for again
+    finally:
+        store.close()
+
+
+def test_an_old_index_gains_the_instance_column(tmp_path):
+    import sqlite3
+    (tmp_path / "raw").mkdir()
+    con = sqlite3.connect(tmp_path / "raw" / "index.sqlite")
+    con.executescript(
+        "CREATE TABLE filings (accession TEXT PRIMARY KEY, cik INTEGER NOT NULL, company TEXT, form TEXT NOT NULL,"
+        " filing_date TEXT NOT NULL, report_date TEXT, primary_document TEXT NOT NULL, url TEXT NOT NULL,"
+        " sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, fetched_at TEXT NOT NULL);")
+    con.execute("INSERT INTO filings VALUES ('a',1,'E','10-Q','2026-01-01',NULL,'d.htm','u','s',1,'t')")
+    con.commit(); con.close()
+    store = Store(tmp_path / "raw")
+    try:
+        assert store.rows()[0]["instance_sha256"] is None and store.instance("a") is None
+    finally:
+        store.close()
