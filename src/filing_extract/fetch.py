@@ -67,18 +67,30 @@ def run(
     log=print,
     tickers: dict[int, str] | None = None,
     with_instance: bool = False,
+    windows: dict[int, list[tuple[str, str]]] | None = None,
+    keep_filings=None,
 ) -> FetchReport:
+    """Fetch each company's filings in [since, until], or, for a company in `windows`, only those
+    filed inside one of its windows (a sealed company needs nothing from before its window)."""
     t0 = time.monotonic()
     rep = FetchReport(companies=len(ciks))
     rep.leftovers_cleaned = store.clean_tmp()
     if rep.leftovers_cleaned:
         log(f"discarded {rep.leftovers_cleaned} partial download(s) from an interrupted run")
     for cik in ciks:
-        listing = edgar.list_filings(client, cik, forms, since, until, base=data_base)
+        mine = (windows or {}).get(cik)
+        lo, hi = (min(w[0] for w in mine), max(w[1] for w in mine)) if mine else (since, until)
+        listing = edgar.list_filings(client, cik, forms, lo, hi, base=data_base)
         expected = (tickers or {}).get(cik)
         if expected and expected.upper() not in {t.upper() for t in listing.tickers}:
             raise WrongCompany(f"CIK {cik} is {listing.company!r} (tickers {listing.tickers}), not {expected}")
         name, filings = listing.company, listing.filings
+        if mine:
+            keep = keep_filings(cik, [(f["filing_date"], f["accession"]) for f in filings]) if keep_filings else {
+                f["accession"] for f in filings if any(a <= f["filing_date"] <= b for a, b in mine)}
+            if len(keep) < len(filings):
+                listing.skipped["outside_windows_or_cap"] += len(filings) - len(keep)
+            filings = [f for f in filings if f["accession"] in keep]
         rep.listed += len(filings)
         rep.skipped_by_reason.update(listing.skipped)
         todo = [f for f in filings if not store.have(f["accession"])]
@@ -119,8 +131,30 @@ def run(
     return rep
 
 
+def load_universe(path: str | Path, config: str | Path) -> dict:
+    """The universe's companies, each with the date windows its group needs."""
+    from .config import DatasetConfig
+
+    cfg = DatasetConfig.load(config)
+    uni = json.loads(Path(path).read_text())
+    if uni.get("config_sha256") != cfg.sha256:
+        raise SystemExit(f"{path} was made with a different {config}: rerun `filing-extract universe`")
+    companies = uni["companies"]
+    return {
+        "ciks": [int(c["cik"]) for c in companies],
+        "tickers": {int(c["cik"]): c["ticker"] for c in companies if c.get("ticker")},
+        "forms": cfg.forms,
+        "since": min(w[0] for w in cfg.windows.values()),
+        "until": max(w[1] for w in cfg.windows.values()),
+        "windows": {int(c["cik"]): cfg.group_windows(cfg.group(int(c["cik"]))) for c in companies},
+        "keep_filings": cfg.keep_filings,
+    }
+
+
 def main(args) -> int:
-    if args.pilot:
+    if args.universe:
+        sel = load_universe(args.universe, args.config)
+    elif args.pilot:
         sel = load_pilot(args.pilot)
     else:
         sel = {"ciks": [int(c) for c in args.ciks.split(",")], "forms": set(args.forms.split(",")),
@@ -130,7 +164,8 @@ def main(args) -> int:
     try:
         rep = run(client, store, sel["ciks"], sel["forms"], sel["since"], sel["until"],
                   data_base=args.data_base_url, archives_base=args.archives_base_url, tickers=sel.get("tickers"),
-                  with_instance=args.with_instance)
+                  with_instance=args.with_instance, windows=sel.get("windows"),
+                  keep_filings=sel.get("keep_filings"))
     except (edgar.EdgarRefused, WrongCompany) as e:
         print(f"stopped: {e}", file=sys.stderr)
         return 2
@@ -141,4 +176,6 @@ def main(args) -> int:
         f"done in {rep.seconds}s: {rep.fetched} fetched ({rep.bytes / 1e6:.1f} MB), {rep.skipped} already here, "
         f"{len(rep.missing)} missing, {len(rep.failed)} failed; {rep.requests} requests, {rep.retries} retries"
     )
+    if rep.skipped_by_reason:
+        print("left out of listings: " + ", ".join(f"{n} {k}" for k, n in sorted(rep.skipped_by_reason.items())))
     return 1 if rep.failed else 0

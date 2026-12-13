@@ -254,3 +254,18 @@ def test_an_old_index_gains_the_instance_column(tmp_path):
         assert store.rows()[0]["instance_sha256"] is None and store.instance("a") is None
     finally:
         store.close()
+
+
+def test_a_company_with_windows_gets_only_the_filings_its_group_uses(tmp_path):
+    # Documents 0..5 are filed 2026-01-15 .. 2026-06-15; the window keeps March to May, capped at 2.
+    requests = []
+    store = Store(tmp_path / "raw")
+    keep = lambda cik, filings: {acc for d, acc in sorted(filings, reverse=True) if "2026-03-01" <= d <= "2026-05-31"}  # noqa: E731
+    try:
+        rep = fetch.run(fake_client(requests), store, [1], {"10-Q"}, "2026-01-01", "2026-12-31", log=lambda m: None,
+                        windows={1: [("2026-03-01", "2026-05-31")]},
+                        keep_filings=lambda cik, f: set(sorted(keep(cik, f))[-2:]))
+        assert rep.fetched == 2 and rep.skipped_by_reason == {"outside_dates": 3, "outside_windows_or_cap": 1}
+        assert sorted(r["filing_date"] for r in store.rows()) == ["2026-04-15", "2026-05-15"]
+    finally:
+        store.close()

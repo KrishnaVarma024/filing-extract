@@ -106,6 +106,8 @@ def parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
 
     f = sub.add_parser("fetch", help="download inline-XBRL 10-K and 10-Q filings from EDGAR")
+    f.add_argument("--universe", help="configs/universe.json: each company with the windows its group needs")
+    f.add_argument("--config", default="configs/dataset.json", help="the dataset config the universe was made with")
     f.add_argument("--pilot", help="a JSON file listing companies, forms and dates (configs/pilot.json)")
     f.add_argument("--ciks", help="comma-separated CIKs, instead of --pilot")
     f.add_argument("--forms", default="10-K,10-Q")
