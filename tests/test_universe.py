@@ -136,3 +136,22 @@ def test_a_company_without_filings_in_its_groups_windows_is_rejected():
     special = {sealed: {"dates": ("2025-05-01", "2026-05-01")}}  # nothing on or after 2026-10-01
     u = universe.select(fake(CIKS, special), cfg, 299, today="2026-12-14", log=lambda m: None)
     assert u["rejected"][str(sealed)]["reason"] == "no_filings_in_windows"
+
+
+def test_fetch_reads_the_universe_with_each_groups_windows(tmp_path):
+    from filing_extract import fetch
+
+    cfg = small_config()
+    path = tmp_path / "dataset.json"
+    path.write_text(json.dumps(cfg.raw))
+    real = DatasetConfig.load(path)
+    sealed = next(c for c in CIKS if real.group(c) == "sealed")
+    train = next(c for c in CIKS if real.group(c) == "train")
+    uni = {"config_sha256": real.sha256, "companies": [{"cik": sealed, "ticker": "S"}, {"cik": train, "ticker": "T"}]}
+    (tmp_path / "u.json").write_text(json.dumps(uni))
+    sel = fetch.load_universe(tmp_path / "u.json", path)
+    assert sel["windows"][sealed] == [real.windows["sealed"]]
+    assert sel["windows"][train] == [real.windows["history"], real.windows["test_time"]]
+    (tmp_path / "u.json").write_text(json.dumps({**uni, "config_sha256": "other"}))
+    with pytest.raises(SystemExit, match="different"):
+        fetch.load_universe(tmp_path / "u.json", path)

@@ -20,7 +20,6 @@ from collections import Counter
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from lxml import etree
 
 from . import ixbrl
 

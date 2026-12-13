@@ -1,10 +1,22 @@
 """filing-extract: one command, a subcommand per step.
 
+Phase 1, filings to facts:
     filing-extract fetch --pilot configs/pilot.json   download filings (needs SEC_USER_AGENT)
     filing-extract verify                             rehash every downloaded file
     filing-extract build                              filings -> facts, passages, report
     filing-extract show FILE [--concept NAME]         print one document's facts, for reading
     filing-extract crosscheck FILE... | --sample N    compare our parser with Arelle (and the SEC)
+
+Phase 2, the leak-proof dataset (in this order):
+    filing-extract universe                           choose companies -> configs/universe.json
+    filing-extract fetch --universe configs/universe.json
+    filing-extract build
+    filing-extract concepts                           from training companies -> configs/concepts.json
+    filing-extract dataset                            examples, near-duplicates, splits, manifests
+    filing-extract leakcheck                          every leak test, on the committed manifests
+    filing-extract power                              what difference each test split can detect
+    filing-extract audit sample | score               label-noise audit (a human checks a sample)
+    filing-extract card                               the dataset card, from all of the above
 """
 
 from __future__ import annotations
@@ -100,6 +112,21 @@ def _crosscheck(args) -> int:
     return crosscheck.main(files, instances, not args.no_arelle, args.out, labels)
 
 
+def _module_main(name: str):
+    def run(args) -> int:
+        import importlib
+
+        return importlib.import_module(f"filing_extract.{name}").main(args)
+    return run
+
+
+def _common(p: argparse.ArgumentParser, *names: str) -> None:
+    defaults = {"config": "configs/dataset.json", "universe": "configs/universe.json",
+                "concepts": "configs/concepts.json", "data_dir": "data", "manifests": "data/manifests"}
+    for n in names:
+        p.add_argument("--" + n.replace("_", "-"), dest=n, default=defaults[n])
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="filing-extract", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -147,13 +174,54 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--no-arelle", action="store_true")
     c.add_argument("--out", help="write the full comparison as JSON")
     c.set_defaults(func=_crosscheck)
+
+    u = sub.add_parser("universe", help="choose the companies and their groups -> configs/universe.json")
+    u.add_argument("--size", type=int, default=0, help="sampled companies (default: the config's default_size)")
+    u.add_argument("--config", default="configs/dataset.json")
+    u.add_argument("--out", default="configs/universe.json")
+    u.add_argument("--rate", type=float, default=8.0)
+    u.add_argument("--data-base-url", default=edgar.DATA_BASE, help=argparse.SUPPRESS)
+    u.add_argument("--archives-base-url", default=edgar.ARCHIVES_BASE, help=argparse.SUPPRESS)
+    u.set_defaults(func=_module_main("universe"))
+
+    k = sub.add_parser("concepts", help="choose the concept list from training companies -> configs/concepts.json")
+    _common(k, "config", "universe", "data_dir")
+    k.add_argument("--out", default="configs/concepts.json")
+    k.set_defaults(func=_module_main("concepts"))
+
+    d = sub.add_parser("dataset", help="examples, near-duplicate clusters, splits and manifests")
+    _common(d, "config", "universe", "concepts", "data_dir", "manifests")
+    d.set_defaults(func=_module_main("dataset"))
+
+    lk = sub.add_parser("leakcheck", help="run every leak test on the committed manifests")
+    _common(lk, "config", "universe", "concepts", "manifests")
+    lk.set_defaults(func=_module_main("leakcheck"))
+
+    pw = sub.add_parser("power", help="the smallest difference each evaluation split can detect")
+    _common(pw, "manifests")
+    pw.add_argument("--out", default="reports/phase2/power.json")
+    pw.set_defaults(func=_module_main("power"))
+
+    a = sub.add_parser("audit", help="label-noise audit: automatic checks, and a sample for a human to check")
+    a.add_argument("action", choices=["sample", "score"])
+    _common(a, "data_dir")
+    a.add_argument("--n", type=int, default=150)
+    a.add_argument("--seed", type=int, default=0)
+    a.add_argument("--sheet", default="reports/phase2/audit/sheet.csv", help="the sample to fill in, then score")
+    a.add_argument("--out", default="reports/phase2/audit/result.json")
+    a.set_defaults(func=_module_main("audit"))
+
+    cd = sub.add_parser("card", help="write the dataset card from the manifests and reports")
+    _common(cd, "config", "universe", "concepts", "manifests")
+    cd.add_argument("--out", default="reports/phase2/dataset-card.md")
+    cd.set_defaults(func=_module_main("card"))
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
-    if args.command == "fetch" and not args.pilot and not args.ciks:
-        parser().error("fetch needs --pilot or --ciks")
+    if args.command == "fetch" and not (args.universe or args.pilot or args.ciks):
+        parser().error("fetch needs --universe, --pilot or --ciks")
     return args.func(args)
 
 
