@@ -1,0 +1,267 @@
+# Phase 2: a leak-proof dataset
+
+Phase 1 turned filings into exact facts and the passages that state them. Phase 2 turns those
+passages into the dataset every later number is measured on: a fixed list of concepts, examples
+with one canonical answer each, and five splits that no company, near-copy or date can cross.
+
+**Done when** (from the Phase 0 plan): CI leak checks pass on the real manifests; the test set is
+sized to detect a stated difference; the sealed hash is committed.
+
+| Condition | Status |
+| --- | --- |
+| Leak checks in CI on the real manifests | Checks built and tested against planted leaks. They run on the real manifests once the first full build is committed (`tests/test_manifests.py` skips until then). |
+| Test splits sized for a stated difference | Target stated (2 points of exact match, 80% power) and enforced in CI on the real manifests. |
+| Sealed hash committed | `data/manifests/sealed.sha256`, with the first full build. |
+
+The full build runs on the Mac, because EDGAR refuses requests from cloud machines. Commands and
+expected cost are at the end.
+
+## The pipeline
+
+```mermaid
+flowchart LR
+    U[universe] -->|configs/universe.json| F[fetch --universe]
+    F --> B[build]
+    B -->|passages, one file per filing| K[concepts]
+    K -->|configs/concepts.json| D[dataset]
+    B --> D
+    D -->|data/processed: splits| X[(not in git)]
+    D -->|data/manifests: ids, hashes, dates| M[(in git)]
+    M --> L[leakcheck]
+    M --> P[power]
+    D --> A[audit sample / score]
+    M --> C[card]
+    P --> C
+    A --> C
+```
+
+Every decision below is a value in `configs/dataset.json`. The manifests record that file's hash,
+so changing a decision changes the hashes, and `leakcheck` refuses manifests built from another config.
+
+## Decisions
+
+### Which companies
+
+Listed operating companies on NYSE and Nasdaq, walked in the order of a seeded hash of their CIK.
+A company is accepted when its submissions file says it is an operating company, not a blank-check
+shell (SIC 6770), with at least one inline-XBRL 10-K or 10-Q in the date windows of its group.
+
+The walk is **prefix-stable**: asking for 800 companies after 660 extends the same list, because
+neither the order nor a company's group depends on how many are taken. That matters because the
+right size is only known after a first build (see Power). `configs/universe.json` is committed
+with every rejection and its reason, because the SEC's company list changes daily.
+
+The ten Phase 1 pilot companies are forced into training, and their filings are never scored:
+we read their 2026 filings by hand while building Phase 1, which is the kind of inspection that
+quietly shapes later choices.
+
+### Which group: a hash, decided before reading anything
+
+| Group | Share of sampled companies | Filings per company | What it is for |
+| --- | ---: | --- | --- |
+| train | 30% | newest 4 in history, every one in test_time | training, and the test_time split |
+| dev | 10% | newest 2 in history | choosing models and settings |
+| test_entity | 30% | newest 2 in history | new companies |
+| sealed | 30% | every one in the sealed window | new companies and new dates, opened once |
+
+A company's group is `sha256(seed | "group" | CIK)` mapped onto these shares: a function of the CIK
+alone, fixed before any filing is downloaded, so nobody can move a company after seeing how it scores.
+
+The shares look odd (as many test companies as training ones) until you see the power analysis:
+detecting a difference on new companies is limited by how many companies there are, not by how many
+passages each contributes. So held-out groups get many companies with few filings each, and the cap
+on filings keeps the download small.
+
+### Which dates
+
+| Window | Dates | Used by |
+| --- | --- | --- |
+| history | 2024-01-01 to 2025-12-31 | train, dev, test_entity |
+| (gap) | 2026-01-01 to 2026-04-14 | nobody |
+| test_time | 2026-04-15 to 2026-09-30 | training companies' later filings |
+| sealed | 2026-10-01 to 2026-12-11 | sealed companies |
+
+test_time must start after every candidate base model was released, so no candidate can have read
+those filings in pretraining. The candidates are frozen now, before Phase 3's bake-off:
+
+| Candidate | Released |
+| --- | --- |
+| Llama-3.2-1B | 2024-09-25 |
+| Qwen3-0.6B-Base, Qwen3-1.7B-Base | 2025-04-29 |
+| Qwen3.5-0.8B-Base, Qwen3.5-2B-Base | 2026-03-02 |
+| gemma-4-E2B | 2026-04-02 |
+
+A model released later can't join the bake-off without moving test_time, rebuilding the splits and
+committing new hashes. `DatasetConfig.check` enforces the ordering, and CI runs it.
+
+test_entity's filings predate every candidate's release, so pretraining may have seen them. That is
+deliberate: test_entity isolates one question (does fine-tuning generalise to companies it wasn't
+trained on?) and test_time isolates the other (to text from after the model existed). sealed has both.
+
+The sealed window ends on a fixed past date, not "today", so a rebuild next month finds the same
+filings and the same hash.
+
+### Which concepts
+
+Twenty, chosen by **breadth**: how many training companies state the concept in prose in the
+history window. In the Phase 1 pilot the most frequent prose concepts came from one to three
+companies each (RestructuringCharges: 143 facts from 3 companies); counting facts would pick concepts
+one company repeats. Only standard namespaces (`us-gaap`, `dei`) qualify: an extension concept is one
+company's private name and can't be learned from others.
+
+The list is computed from training passages only, and `tests/test_concepts.py` plants a concept that
+every held-out company uses, and checks it is never chosen. Choosing labels by looking at the test
+set is a leak like any other.
+
+### What an example is
+
+A passage (a paragraph, or a long table cell that reads as prose) with at least one tagged fact,
+and as target the facts in it whose concept is listed:
+
+```json
+[{"concept":"us-gaap:LongTermDebtFairValue","value":"21800000000","unit":"USD",
+  "period":{"instant":"2026-03-31"},
+  "dims":[["us-gaap:FairValueByMeasurementBasisAxis","us-gaap:EstimateOfFairValueFairValueDisclosureMember"]]}]
+```
+
+Ordered by where the number appears, serialised one way (`examples.canonical_json`), so exact match
+compares two strings. Values are exact decimals as text, never floats.
+
+- **Negatives.** A tagged passage with no listed facts has target `[]`, and stays in: the model must
+  learn to return nothing. Untagged passages are never used: companies tag their statements and
+  notes but not, for example, the MD&A, so an untagged passage can state a listed fact that nobody
+  tagged, and its `[]` would be a wrong label.
+- **Breakdowns (dims) stay in the target.** In the pilot run below, 75% of listed facts carry one,
+  so dropping them would make most targets ambiguous (two "revenues" for two segments).
+  Many members are company-specific; Phase 3 scores dims as a field of its own.
+- **Left out, and counted:** a listed fact whose magnitude word contradicts its tag
+  (`label_mismatch`: the gold answer is wrong), two values for the same fact (`conflicting_values`),
+  passages over 4,000 characters. Dropped from a target, also counted: nil facts and second tags of
+  the same fact.
+
+### Near-duplicates
+
+MinHash over 5-word shingles, 128 hashes in 16 bands of 8, joined at an estimated Jaccard of 0.8.
+A pair at similarity s becomes a candidate with probability 1 - (1 - s^8)^16:
+
+| s | 0.5 | 0.6 | 0.7 | 0.8 | 0.9 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P(candidate) | 0.06 | 0.24 | 0.61 | 0.95 | 1.00 |
+
+SimHash (64 bits over 3-word shingles, at most 3 bits apart) is a second detector, built on a
+different idea (bit votes, not set overlap). Both detectors' links are joined into clusters with
+union-find. Shingles keep the numbers, so "the same sentence with this quarter's figures" is **not**
+a near-duplicate: that is what deployment looks like. Instead, `template_seen_in_train` marks
+evaluation passages whose numbers-masked wording matches a training passage, so Phase 3 can report
+scores with and without them.
+
+A cluster that spans splits goes wholly to the most protected one: sealed, then test_entity,
+test_time, dev, train. The training copy gives way, so evaluation sets keep their natural mix of
+passages instead of losing exactly the common ones. Inside a split, one example per cluster is
+kept (the earliest filed).
+
+### The sealed split
+
+Written to its own directory and read by exactly one function, `sealed.open(final=True, reason=...)`,
+which checks the file against the committed hash and appends a line to the committed
+`reports/sealed-access.jsonl`. `dataset.load_split("sealed")` refuses, and a test greps the source
+for anything else that opens the file. Even the label-quality statistics skip sealed; only its
+sizes and hash are read.
+
+### What is in git
+
+`data/manifests/examples.parquet`: per example its id, split, CIK, accession, filing date, a
+128-bit content hash and its SimHash. No text, no answers. Enough for CI to recheck every rule
+without the filings, and small (about 45 bytes an example). `splits.json` holds per-split counts,
+dates and a SHA-256 over sorted ids and content hashes, plus every drop by reason.
+
+### The leak checks
+
+`leakcheck` reruns everything from the committed files: provenance (manifests built from the
+committed config, universe and concepts); every example in the split its company and date give;
+no company in two families; no hand-inspected company scored; dates inside windows and test_time
+after the last model release; no identical content in two splits; no SimHash near-copy across
+splits; every split hash recomputes. `tests/test_dataset.py` plants one leak of each kind and checks
+each is caught.
+
+What they can't catch: paraphrases below both detectors' thresholds; a fact repeated in different
+words across splits (a training passage and a test passage stating the same revenue figure);
+pretraining contamination of test_entity (by design, above). Phase 3's error analysis watches for
+the second.
+
+### Power: how big is big enough
+
+A paired comparison of two models on per-example exact match can detect a difference delta with
+80% power at alpha 0.05 when delta = sqrt(z^2 p / (n_eff + z^2)), z = 1.96 + 0.84, p the share of
+examples where the models disagree, and n_eff = n / (1 + (m_eff - 1) rho) for clusters of
+effective size m_eff and intra-cluster correlation rho.
+
+The cluster is the unit that was sampled: companies for test_entity, dev and sealed, filings for
+test_time. That is stricter than the Phase 0 plan's "resample whole filings", and Phase 3's
+bootstrap follows it: two filings of one company aren't independent evidence about new companies.
+
+With k companies, n_eff can't exceed k / rho however many passages each has. At the planning values
+(p = 0.15, rho = 0.05) detecting 2 points needs about 2,900 effective examples, so at least about 150
+companies in a company-sampled test split even with unlimited passages. Hence 30% of the universe
+in test_entity and in sealed.
+
+p and rho are assumptions until two models exist. Phase 3 measures them on dev from its baselines
+and reruns `filing-extract power`. CI requires test_entity and test_time to meet the 2-point target
+at the planning values; sealed and dev are reported.
+
+### The label-noise audit
+
+Automatic, in every build (not sealed): how many listed facts' magnitude words agree with their
+tags, how many have no magnitude word, how many passages hold amounts no tag covers. By hand:
+`audit sample` draws 150 examples from train and dev (60% with facts, 40% without), with each listed
+number marked; a person marks each correct, wrong (with an error type) or unsure; `audit score`
+gives agreement with Wilson intervals per stratum and weighted to the population. Never from test
+or sealed.
+
+## Checked so far: the pipeline on the Phase 1 pilot
+
+A full build needs the Mac. To exercise every step first, the pilot's 39 filings were run through
+it with a test config whose windows fit 2026 (all ten companies hashed into groups, none forced).
+These numbers check the machinery, not the dataset:
+
+| | |
+| --- | --- |
+| Prose passages in, candidate examples | 2,109, 1,196 (the rest outside windows or caps) |
+| Examples per split | train 369, dev 96, test_entity 384, test_time 183, sealed 77 |
+| Near-duplicate clusters with copies, spanning splits | 73, 37 |
+| Training copies of test_time passages dropped | 49 (later 10-Qs repeating a figure verbatim) |
+| `leakcheck` | no leaks |
+| Build time | 2.6 s for the dataset step |
+
+The 49 is worth noticing: about one training passage in eight was a near-verbatim copy of one in
+the same company's next filings (comparatives repeated with the same numbers). A random split would
+have scored the model on those.
+
+## Running it (on the Mac)
+
+```bash
+export SEC_USER_AGENT="Your Name you@example.com"
+uv run filing-extract universe                         # 1,000 to 2,000 requests: a few minutes
+uv run filing-extract fetch --universe configs/universe.json
+uv run filing-extract verify
+uv run filing-extract build                            # parallel; one worker per core
+uv run filing-extract concepts
+uv run filing-extract dataset
+uv run filing-extract leakcheck
+uv run filing-extract power
+uv run filing-extract audit sample                     # then fill in reports/phase2/audit/sheet.csv
+uv run filing-extract audit score
+uv run filing-extract card
+```
+
+Expected download: about 2,000 filings. Pilot filings averaged 4 MB (large companies); a broader
+sample is likely smaller, so 6 to 9 GB and 20 to 40 minutes. If `power` reports a missed target,
+`universe --size 800` extends the list without moving anyone, then fetch, build and rerun from
+`concepts`.
+
+## Open items
+
+- The full build, and committing `configs/universe.json`, `configs/concepts.json`,
+  `data/manifests/` and `reports/phase2/`. That makes the CI checks run on real data.
+- The hand audit (150 examples).
+- Phase 3 replaces the power analysis' planning values with measured ones.

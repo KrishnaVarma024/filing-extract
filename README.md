@@ -8,13 +8,17 @@ Fine-tune a small open model to pull financial facts out of SEC filings as JSON,
 rigorously enough to trust: splits nobody can leak across, confidence intervals on every number,
 and a sealed test set opened once.
 
-**Status: Phase 1 of 9 (filings to facts).** The data pipeline every later number stands on:
+**Status: Phase 2 of 9 (a leak-proof dataset), in review.** Phase 1 built the data pipeline:
 download filings from EDGAR within the SEC's rules, read their inline XBRL tags into exact facts,
-and find the passage of text each fact sits in.
+and find the passage each fact sits in. Phase 2 turns those passages into the dataset every later
+number is measured on: a concept list chosen from training companies only, near-duplicate clusters,
+splits by company and by date, a sealed test set with a committed hash, a label-noise audit and a
+power analysis. Its full build runs on a Mac against EDGAR; the design and the checks are in
+[`docs/design/02-leak-proof-dataset.md`](docs/design/02-leak-proof-dataset.md).
 
 ## Results so far
 
-On a pilot of 39 filings (every 2026 10-K and 10-Q from ten large companies in ten industries):
+Phase 2's splits and their numbers arrive with the first full build. Phase 1, on a pilot of 39 filings (every 2026 10-K and 10-Q from ten large companies in ten industries):
 
 | | |
 | --- | --- |
@@ -58,7 +62,7 @@ Requires [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and the pinne
 git clone https://github.com/KrishnaVarma024/filing-extract.git
 cd filing-extract
 uv sync --extra crosscheck
-uv run pytest -q                                  # 115 tests, no network needed
+uv run pytest -q                                  # no network needed
 ```
 
 To fetch real filings, the SEC requires a User-Agent with your name and email. Keep it in your
@@ -75,15 +79,37 @@ uv run filing-extract crosscheck --sample 10 --out reports/phase1/crosscheck.jso
 `fetch` can be stopped at any point and rerun: finished filings are skipped and a half-written
 download is discarded.
 
+The Phase 2 dataset, from company list to dataset card:
+
+```bash
+uv run filing-extract universe                    # companies and their groups -> configs/universe.json
+uv run filing-extract fetch --universe configs/universe.json
+uv run filing-extract verify
+uv run filing-extract build
+uv run filing-extract concepts                    # from training companies only -> configs/concepts.json
+uv run filing-extract dataset                     # examples, near-duplicates, splits, manifests
+uv run filing-extract leakcheck
+uv run filing-extract power
+uv run filing-extract card
+```
+
 ## Usage
 
 | Command | What it does |
 | --- | --- |
 | `filing-extract fetch --pilot FILE` | Download the inline-XBRL 10-K and 10-Q filings a config lists (or `--ciks`, `--since`, `--until`) |
 | `filing-extract verify` | Rehash every downloaded file against its SHA-256 name |
-| `filing-extract build` | Parse every downloaded filing into `data/processed/` and write `reports/phase1/pilot.md` |
+| `filing-extract build [--jobs N]` | Parse every downloaded filing, in parallel, into `data/processed/` (one Parquet file per filing) and write a report |
 | `filing-extract show FILE [--concept NAME]` | Print one document's facts, for reading |
-| `filing-extract crosscheck FILE... \| --sample N` | Compare our facts with Arelle's (and with the SEC's `_htm.xml`, via `--instance`) |
+| `filing-extract crosscheck FILE... \| --sample N` | Compare our facts with Arelle's (and with the SEC's `_htm.xml`, via `--instance` or `--all-instances`) |
+| `filing-extract universe [--size N]` | Sample listed operating companies in seeded-hash order, each with its hash-assigned group |
+| `filing-extract fetch --universe FILE` | Download only the filings each company's group uses (its date windows and filing caps) |
+| `filing-extract concepts` | Choose the concept list from training companies' prose, by breadth |
+| `filing-extract dataset` | Build examples, cluster near-duplicates, assign splits, write manifests and the sealed hash |
+| `filing-extract leakcheck` | Rerun every leak check from the committed manifests alone |
+| `filing-extract power` | The smallest difference each evaluation split can detect, clustered by company or filing |
+| `filing-extract audit sample \| score` | Draw a sample for a person to check; score their verdicts with Wilson intervals |
+| `filing-extract card` | Write the dataset card from the configs, manifests and reports |
 
 ## How it works
 
@@ -94,10 +120,14 @@ flowchart LR
     S --> P[parse: ixbrl.py + transforms.py]
     P --> L[locate: passages.py]
     L --> B[build]
-    B --> O[("data/processed:<br/>facts.parquet, passages.parquet")]
-    B --> R[reports/phase1/pilot.md]
+    B --> O[("data/processed:<br/>facts/, passages/")]
     S --> C[crosscheck]
     A[Arelle, offline] --> C
+    U[universe] --> F
+    O --> K[concepts] --> D[dataset]
+    O --> D
+    D --> M[("data/manifests<br/>(in git)")]
+    M --> LK[leakcheck, power, card]
 ```
 
 1. **Fetch.** A token bucket spaces requests under the SEC's limit; 403, 429 and 5xx responses back
@@ -109,6 +139,10 @@ flowchart LR
 3. **Locate.** Each fact's paragraph or table cell becomes clean text, with the fact's exact
    character span, and is checked for whether the text states the magnitude the tag applies.
 4. **Check.** Arelle reads the same file independently; the two readings must match.
+5. **Split.** Companies get a group from a hash of their CIK before anything is read. Passages become
+   examples (the listed facts as canonical JSON, or `[]`), near-copies are clustered with MinHash and
+   SimHash, and a cluster that crosses splits goes to the most protected one. Only ids, hashes and
+   dates go into git, which is enough for CI to recheck every rule.
 
 ## Project layout
 
@@ -119,11 +153,21 @@ src/filing_extract/
   transforms.py            number formats (Transformation Registries 3, 4, 5 and the SEC's)
   ixbrl.py                 contexts, units and facts; refusals; duplicates
   passages.py              passages, spans, the magnitude check
-  build.py                 Parquet tables and the report
+  build.py                 per-filing Parquet tables and the report
   crosscheck.py            comparison with Arelle and the SEC instance
+  config.py                the dataset decisions: groups, windows, caps, candidate models
+  universe.py              the company sample
+  concepts.py              the concept list, from training companies only
+  examples.py              passage + facts -> example with a canonical target
+  neardup.py               MinHash, LSH, SimHash, union-find
+  dataset.py               splits, manifests, the sealed hash
+  sealed.py                the sealed split's one door and its access log
+  leakcheck.py, power.py   leak checks and the power analysis
+  audit.py, card.py        the label-noise audit and the dataset card
   cli.py                   the filing-extract command
-tests/                     115 tests; fixtures/rules.htm has one hand-written tag per rule
-configs/pilot.json         the Phase 1 pilot companies
+tests/                     unit tests; planted leaks; fixtures/rules.htm has one hand-written tag per rule
+configs/                   pilot.json (Phase 1); dataset.json, universe.json, concepts.json (Phase 2)
+data/manifests/            committed split manifests: ids, hashes, dates, no text
 docs/design/               one design note per phase
 reports/                   generated results, one folder per phase
 ```
@@ -131,19 +175,20 @@ reports/                   generated results, one folder per phase
 ## Development
 
 ```bash
-uv run pytest -q              # the whole suite, about 2 seconds
+uv run pytest -q              # the whole suite, a few seconds
 ```
 
 CI runs the same suite on every pull request, installed from `uv.lock`, with no calls to EDGAR:
 the SEC is faked, in-process and as a local server, and one test kills the fetcher mid-download
-and checks that it resumes cleanly.
+and checks that it resumes cleanly. Once the manifests are committed, CI also reruns every leak
+check on them and fails a change that shrinks a test split below its power target.
 
 ## Roadmap
 
 | # | Phase | Status |
 | --- | --- | --- |
-| 1 | Filings to facts: fetcher, parser, passages, cross-check | In review |
-| 2 | Leak-proof dataset: concept list, near-duplicates, company and date splits, sealed test set | |
+| 1 | Filings to facts: fetcher, parser, passages, cross-check | Done |
+| 2 | Leak-proof dataset: concept list, near-duplicates, company and date splits, sealed test set | In review |
 | 3 | The evaluator and baselines | |
 | 4 | LoRA fine-tuning, reproducibly | |
 | 5 | The leakage experiment | |

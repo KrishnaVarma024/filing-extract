@@ -32,3 +32,11 @@ jobs:
         run: |
           uv run filing-extract show tests/fixtures/rules.htm --concept Revenues
           uv run filing-extract crosscheck tests/fixtures/rules.htm --no-arelle
+      - name: Leak checks and the power target, on the committed manifests
+        run: |
+          if [ -f data/manifests/splits.json ]; then
+            uv run filing-extract leakcheck
+            uv run filing-extract power --out "$RUNNER_TEMP/power.json"
+          else
+            echo "No manifests committed yet: they arrive with the first full build."
+          fi
