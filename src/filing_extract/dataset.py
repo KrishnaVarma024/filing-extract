@@ -58,10 +58,14 @@ def file_sha256(path: str | Path) -> str:
 
 
 def candidates(passages: list[dict], cfg: DatasetConfig, groups: dict[int, str], concepts: set[str],
-               max_chars: int = ex.MAX_CHARS) -> tuple[list[dict], Counter, Counter]:
-    """Steps 1 to 3: (examples with their split, passages dropped by reason, facts dropped by reason)."""
+               max_chars: int = ex.MAX_CHARS, fetched: list[dict] | None = None) -> tuple[list[dict], Counter, Counter]:
+    """Steps 1 to 3: (examples with their split, passages dropped by reason, facts dropped by reason).
+
+    `fetched` is the store's index. The per-window filing cap counts every fetched filing, as fetch
+    did, including one with no prose passages; without the index, the passages' filings stand in.
+    """
     filings: dict[int, set[tuple[str, str]]] = defaultdict(set)
-    for r in passages:
+    for r in fetched if fetched is not None else passages:
         filings[int(r["cik"])].add((r["filing_date"], r["accession"]))
     keep = {cik: cfg.keep_filings(cik, sorted(f)) for cik, f in filings.items() if cik in groups}
     out, dropped, facts_dropped = [], Counter(), Counter()
@@ -213,7 +217,14 @@ def run(data_dir: str | Path, cfg_path: str | Path, universe_path: str | Path, c
     data_dir = Path(data_dir)
     passages = read_table(data_dir / "processed" / "passages").to_pylist()
     log(f"{len(passages):,} prose passages")
-    found, dropped, facts_dropped = candidates(passages, cfg, groups, concepts)
+    from .store import Store
+
+    store = Store(data_dir / "raw")
+    try:
+        fetched = store.rows()
+    finally:
+        store.close()
+    found, dropped, facts_dropped = candidates(passages, cfg, groups, concepts, fetched=fetched or None)
     log(f"{len(found):,} candidate examples; clustering near-duplicates")
     kept, nd_dropped, nd_stats = resolve(found, cfg)
     dropped.update(nd_dropped)
