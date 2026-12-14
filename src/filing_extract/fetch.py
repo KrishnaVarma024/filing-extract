@@ -82,7 +82,11 @@ def run(
         lo, hi = (min(w[0] for w in mine), max(w[1] for w in mine)) if mine else (since, until)
         listing = edgar.list_filings(client, cik, forms, lo, hi, base=data_base)
         expected = (tickers or {}).get(cik)
-        if expected and expected.upper() not in {t.upper() for t in listing.tickers}:
+        if expected and not listing.tickers:
+            # Some issuers list only preferred shares or notes (Pacific Gas & Electric's PCG-PE) and the
+            # SEC gives their submissions file no tickers: nothing to confirm, and nothing contradicts.
+            log(f"CIK {cik} ({listing.company}): its submissions file lists no tickers, so {expected} can't be checked")
+        elif expected and expected.upper() not in {t.upper() for t in listing.tickers}:
             raise WrongCompany(f"CIK {cik} is {listing.company!r} (tickers {listing.tickers}), not {expected}")
         name, filings = listing.company, listing.filings
         if mine:

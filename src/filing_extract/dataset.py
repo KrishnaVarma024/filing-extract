@@ -221,6 +221,9 @@ def run(data_dir: str | Path, cfg_path: str | Path, universe_path: str | Path, c
     for name, doc in (("universe", uni), ("concepts", con)):
         if doc["config_sha256"] != cfg.sha256:
             raise SystemExit(f"the {name} file was made with a different {cfg_path}: regenerate it first")
+    if con.get("universe_sha256") != file_sha256(universe_path):
+        raise SystemExit(f"{concepts_path} was chosen from a different {universe_path}: run `filing-extract concepts` "
+                         "again, so the concept list comes from this universe's training companies")
     groups = {int(c["cik"]): c["group"] for c in uni["companies"]}
     concepts = {c["concept"] for c in con["concepts"]}
 

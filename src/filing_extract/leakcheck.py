@@ -57,6 +57,8 @@ def check(manifests: str | Path = "data/manifests", config: str | Path = "config
     for name, path in (("universe", universe), ("concepts", concepts)):
         if doc[f"{name}_sha256"] != file_sha256(path):
             problems.append(f"provenance: splits.json was built with a different {path}")
+    if json.loads(Path(concepts).read_text()).get("universe_sha256") != file_sha256(universe):
+        problems.append(f"provenance: {concepts} was chosen from a different {universe}")
     uni = json.loads(Path(universe).read_text())
     groups = {int(c["cik"]): c["group"] for c in uni["companies"]}
 

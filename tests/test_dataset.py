@@ -84,7 +84,7 @@ def corpus(tmp_path_factory):
     (root / "universe.json").write_text(json.dumps({"config_sha256": CONFIG.sha256, "companies": companies,
                                                     "rejected_by_reason": {}}))
     (root / "concepts.json").write_text(json.dumps({
-        "config_sha256": CONFIG.sha256, "rule": "test", "k": 2, "input": {"passages": 1, "companies": 1, "filings": 1},
+        "config_sha256": CONFIG.sha256, "universe_sha256": dataset.file_sha256(root / "universe.json"), "rule": "test", "k": 2, "input": {"passages": 1, "companies": 1, "filings": 1},
         "concepts": [{"concept": c, "companies": 1, "facts": 1} for c in LISTED], "runners_up": []}))
     doc = dataset.run(root / "data", CONFIG_PATH, root / "universe.json", root / "concepts.json",
                       manifests=root / "manifests", log=lambda m: None)
@@ -167,6 +167,18 @@ def test_a_test_time_company_with_no_training_examples_is_caught(corpus, tmp_pat
     root, _, c = corpus
     problems = tampered(root, tmp_path, lambda rows: _first(rows, "test_time").update(cik=c["newcomer"]))
     assert any(p.startswith("companies:") and "no train examples" in p for p in problems)
+
+
+def test_a_concept_list_from_another_universe_is_refused(corpus, tmp_path):
+    root, _, _ = corpus
+    other = tmp_path / "universe.json"
+    uni = json.loads((root / "universe.json").read_text())
+    other.write_text(json.dumps({**uni, "companies": uni["companies"][:-1]}))
+    with pytest.raises(SystemExit, match="different"):
+        dataset.run(root / "data", CONFIG_PATH, other, root / "concepts.json", manifests=tmp_path / "m",
+                    log=lambda m: None)
+    problems = leakcheck.check(root / "manifests", CONFIG_PATH, other, root / "concepts.json")
+    assert any("was chosen from a different" in p for p in problems)
 
 
 def test_a_changed_config_is_caught(corpus, tmp_path):

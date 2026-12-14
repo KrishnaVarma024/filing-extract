@@ -38,6 +38,9 @@ def submissions():
         "primaryDocument": [f"doc{i}.htm" for i in range(N_DOCS)], "isInlineXBRL": [1] * N_DOCS}}}
 
 
+_SUBMISSIONS = submissions
+
+
 def doc_index(path):
     return int(path.rsplit("doc", 1)[1].split(".")[0])
 
@@ -220,6 +223,20 @@ def test_a_cik_that_belongs_to_another_company_stops_the_run(tmp_path):
     finally:
         store.close()
     assert requests == ["/submissions/CIK0000000001.json"]  # stopped before downloading anything
+
+
+def test_a_company_whose_submissions_list_no_tickers_is_fetched_with_a_note(tmp_path, monkeypatch):
+    # Found in the first full fetch: Pacific Gas & Electric (CIK 75488) is listed by the SEC under its
+    # preferred shares (PCG-PE), but its submissions file has "tickers": [].
+    monkeypatch.setitem(globals(), "submissions", lambda: {**_SUBMISSIONS(), "tickers": []})
+    notes, requests = [], []
+    store = Store(tmp_path / "raw")
+    try:
+        rep = fetch.run(fake_client(requests), store, [1], {"10-Q"}, "2026-01-01", "2026-12-31",
+                        log=notes.append, tickers={1: "PCG-PE"})
+    finally:
+        store.close()
+    assert rep.fetched == N_DOCS and any("can't be checked" in n for n in notes)
 
 
 def test_with_instance_fetches_and_records_each_instance(tmp_path):

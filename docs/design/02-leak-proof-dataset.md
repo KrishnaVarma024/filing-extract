@@ -116,7 +116,9 @@ company's private name and can't be learned from others.
 
 The list is computed from training passages only, and `tests/test_concepts.py` plants a concept that
 every held-out company uses, and checks it is never chosen. Choosing labels by looking at the test
-set is a leak like any other.
+set is a leak like any other. `configs/concepts.json` records the hash of the universe it was chosen
+from; `dataset` and `leakcheck` refuse a list chosen for a different universe, so growing the
+universe forces the concepts to be chosen again.
 
 ### What an example is
 
