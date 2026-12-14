@@ -94,6 +94,11 @@ those filings in pretraining. The candidates are frozen now, before Phase 3's ba
 A model released later can't join the bake-off without moving test_time, rebuilding the splits and
 committing new hashes. `DatasetConfig.check` enforces the ordering, and CI runs it.
 
+A training-group company that first filed in 2026 (an IPO, say) has no history-window filings to
+offer, so its test_time filings would come from a company the model never saw. Those are
+dropped (`test_time_company_not_in_train`), and `leakcheck` requires every test_time company to have
+train examples. The first full fetch showed why: Cerebras, among others, files only from June 2026.
+
 test_entity's filings predate every candidate's release, so pretraining may have seen them. That is
 deliberate: test_entity isolates one question (does fine-tuning generalise to companies it wasn't
 trained on?) and test_time isolates the other (to text from after the model existed). sealed has both.

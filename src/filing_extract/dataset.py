@@ -19,6 +19,9 @@ How a passage reaches a split, in order:
     2. A company inspected by hand in Phase 1 may train but is never scored: its evaluation
        passages are dropped.
     3. examples.make turns it into an example, or drops it with a reason.
+    3b. test_time measures known companies' later filings, so a training-group company with nothing
+       in train (one that first filed in 2026, say) can't be in it: its test_time passages are
+       dropped. Checked again after step 5, in case de-duplication emptied a company's train side.
     4. Near-duplicates (MinHash/LSH at the configured Jaccard, joined with SimHash pairs) form
        clusters. A cluster that spans splits goes wholly to the most protected one in `priority`
        (sealed first, train last): its copies elsewhere are dropped, so the training side gives way
@@ -89,6 +92,13 @@ def candidates(passages: list[dict], cfg: DatasetConfig, groups: dict[int, str],
             out.append(example)
     out.sort(key=lambda e: e["example_id"])
     return out, dropped, facts_dropped
+
+
+def drop_unknown_test_time(examples: list[dict]) -> tuple[list[dict], int]:
+    """Drop test_time examples of companies with no train example: those companies aren't known."""
+    known = {e["cik"] for e in examples if e["split"] == "train"}
+    kept = [e for e in examples if e["split"] != "test_time" or e["cik"] in known]
+    return kept, len(examples) - len(kept)
 
 
 def resolve(examples: list[dict], cfg: DatasetConfig) -> tuple[list[dict], Counter, dict]:
@@ -225,9 +235,13 @@ def run(data_dir: str | Path, cfg_path: str | Path, universe_path: str | Path, c
     finally:
         store.close()
     found, dropped, facts_dropped = candidates(passages, cfg, groups, concepts, fetched=fetched or None)
+    found, unknown = drop_unknown_test_time(found)
     log(f"{len(found):,} candidate examples; clustering near-duplicates")
     kept, nd_dropped, nd_stats = resolve(found, cfg)
     dropped.update(nd_dropped)
+    kept, emptied = drop_unknown_test_time(kept)
+    if unknown + emptied:
+        dropped["test_time_company_not_in_train"] = unknown + emptied
 
     by_split = {s: [r for r in kept if r["split"] == s] for s in SPLITS}
     out = data_dir / "processed"

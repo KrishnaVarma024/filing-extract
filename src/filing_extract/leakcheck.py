@@ -7,7 +7,8 @@ request without the filings. Each check names the examples or companies that bro
 
     provenance     the manifests were built from the committed config, universe and concepts
     rules          every example sits in the split its company's group and filing date give it
-    companies      no company appears in two of {train + test_time}, dev, test_entity, sealed
+    companies      no company appears in two of {train + test_time}, dev, test_entity, sealed;
+                   every test_time company also has train examples (test_time is about known ones)
     inspected      no company read by hand in Phase 1 appears in an evaluation split
     dates          every split's dates lie in its window, and test_time starts after the latest
                    candidate base model was released
@@ -81,6 +82,11 @@ def check(manifests: str | Path = "data/manifests", config: str | Path = "config
             shared = by_family[a] & by_family[b]
             if shared:
                 problems.append(f"companies: {len(shared)} companies in both {a} and {b}: {_sample(shared)}")
+
+    unknown = ({r["cik"] for r in rows if r["split"] == "test_time"}
+               - {r["cik"] for r in rows if r["split"] == "train"})
+    if unknown:
+        problems.append(f"companies: {len(unknown)} test_time companies have no train examples: {_sample(unknown)}")
 
     # inspected
     seen = {r["cik"] for r in rows if r["split"] in EVAL_SPLITS} & cfg.exclude_from_evaluation

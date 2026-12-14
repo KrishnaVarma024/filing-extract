@@ -45,6 +45,7 @@ def corpus(tmp_path_factory):
     root = tmp_path_factory.mktemp("corpus")
     rng = random.Random(7)
     train, dev, entity, sealed_c = ciks("train", 3), ciks("dev", 2), ciks("test_entity", 2), ciks("sealed", 2)
+    newcomer = ciks("train", 4)[3]  # a training-group company that first filed in test_time
     pilot = sorted(CONFIG.force_train)[0]
     rows = []
     for c in train:
@@ -68,6 +69,7 @@ def corpus(tmp_path_factory):
     # Planted: a filing in the gap between history and test_time; a pilot company's test_time filing.
     rows += filing(train[2], "2026-02-01", [prose(rng, 5)])
     rows += filing(pilot, "2025-03-01", [prose(rng, 6)]) + filing(pilot, "2026-06-01", [prose(rng, 8)])
+    rows += filing(newcomer, "2026-06-01", [prose(rng, 9), prose(rng, 10)])
 
     out = root / "data" / "processed" / "passages"
     out.mkdir(parents=True)
@@ -78,7 +80,7 @@ def corpus(tmp_path_factory):
         pq.write_table(pa.Table.from_pylist(rs), out / f"{acc}.parquet")
     companies = [{"cik": c, "ticker": f"T{c}", "name": f"Co {c}", "exchange": "NYSE", "group": CONFIG.group(c),
                   "rank": CONFIG.rank(c), "forced": c == pilot, "sic": "3571"}
-                 for c in train + dev + entity + sealed_c + [pilot]]
+                 for c in train + dev + entity + sealed_c + [pilot, newcomer]]
     (root / "universe.json").write_text(json.dumps({"config_sha256": CONFIG.sha256, "companies": companies,
                                                     "rejected_by_reason": {}}))
     (root / "concepts.json").write_text(json.dumps({
@@ -86,7 +88,8 @@ def corpus(tmp_path_factory):
         "concepts": [{"concept": c, "companies": 1, "facts": 1} for c in LISTED], "runners_up": []}))
     doc = dataset.run(root / "data", CONFIG_PATH, root / "universe.json", root / "concepts.json",
                       manifests=root / "manifests", log=lambda m: None)
-    return root, doc, {"train": train, "dev": dev, "entity": entity, "sealed": sealed_c, "pilot": pilot}
+    return root, doc, {"train": train, "dev": dev, "entity": entity, "sealed": sealed_c, "pilot": pilot,
+                       "newcomer": newcomer}
 
 
 def check(root, manifests=None):
@@ -103,6 +106,7 @@ def test_splits_have_the_right_companies_and_drops_are_counted(corpus):
     assert d["near_duplicate:train->test_entity"] == 1  # the training copy gave way
     assert d["repeat_within:train"] == 1
     assert d["inspected_in_phase1"] == 1  # the pilot's test_time passage; its history passage trains
+    assert d["test_time_company_not_in_train"] == 2  # the newcomer has nothing to be known from
     # The gap filing (1 passage); each test_entity company's filings beyond the newest two (3 passages
     # each); and for the company holding the planted copy, that extra filing pushes out one more (3).
     assert d["outside_windows_or_cap"] == 1 + 2 * 3 + 3
@@ -157,6 +161,12 @@ def test_a_hand_inspected_company_in_evaluation_is_caught(corpus, tmp_path):
         r = _first(rows, "test_time")
         r.update(cik=c["pilot"])
     assert any(p.startswith("inspected:") for p in tampered(root, tmp_path, edit))
+
+
+def test_a_test_time_company_with_no_training_examples_is_caught(corpus, tmp_path):
+    root, _, c = corpus
+    problems = tampered(root, tmp_path, lambda rows: _first(rows, "test_time").update(cik=c["newcomer"]))
+    assert any(p.startswith("companies:") and "no train examples" in p for p in problems)
 
 
 def test_a_changed_config_is_caught(corpus, tmp_path):
