@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "description": "Phase 2: which companies, which dates, which concepts, and how near-duplicates are found. Every number here is a decision recorded in docs/design/02-leak-proof-dataset.md. Changing any of them changes the splits, so the manifests record this file's hash.",
+  "seed": "filing-extract/splits-v1",
+  "forms": [
+    "10-K",
+    "10-Q"
+  ],
+  "universe": {
+    "exchanges": [
+      "NYSE",
+      "Nasdaq"
+    ],
+    "entity_type": "operating",
+    "exclude_sic": [
+      "6770"
+    ],
+    "default_size": 660,
+    "default_size_note": "Companies sampled in hash order, on top of the force_train companies."
+  },
+  "groups": {
+    "order": [
+      "train",
+      "dev",
+      "test_entity",
+      "sealed"
+    ],
+    "fractions": [
+      0.3,
+      0.1,
+      0.3,
+      0.3
+    ],
+    "force_train": [
+      320193,
+      789019,
+      19617,
+      34088,
+      200406,
+      104169,
+      21344,
+      18230,
+      78003,
+      1403161
+    ],
+    "force_train_reason": "The Phase 1 pilot companies: we have read their filings by hand, so they may only train.",
+    "fractions_note": "Evaluation power on new companies is limited by how many companies there are, not by how many passages each has (see the power analysis), so the held-out groups get as many companies as training, with few filings each."
+  },
+  "windows": {
+    "history": [
+      "2024-01-01",
+      "2025-12-31"
+    ],
+    "test_time": [
+      "2026-04-15",
+      "2026-09-30"
+    ],
+    "sealed": [
+      "2026-10-01",
+      "2026-12-11"
+    ]
+  },
+  "group_windows": {
+    "train": [
+      "history",
+      "test_time"
+    ],
+    "dev": [
+      "history"
+    ],
+    "test_entity": [
+      "history"
+    ],
+    "sealed": [
+      "sealed"
+    ]
+  },
+  "max_filings": {
+    "history": {
+      "train": 4,
+      "dev": 2,
+      "test_entity": 2
+    }
+  },
+  "max_filings_note": "Per company and window, keep the most recent N filings. More filings of one company add near-copies of its boilerplate, not independent evidence.",
+  "exclude_from_evaluation": {
+    "ciks": [
+      320193,
+      789019,
+      19617,
+      34088,
+      200406,
+      104169,
+      21344,
+      18230,
+      78003,
+      1403161
+    ],
+    "reason": "Phase 1 pilot: their 2026 filings were inspected by hand, so none of them may be scored."
+  },
+  "candidate_models": [
+    {
+      "name": "Llama-3.2-1B",
+      "released": "2024-09-25"
+    },
+    {
+      "name": "Qwen3-0.6B-Base",
+      "released": "2025-04-29"
+    },
+    {
+      "name": "Qwen3-1.7B-Base",
+      "released": "2025-04-29"
+    },
+    {
+      "name": "Qwen3.5-0.8B-Base",
+      "released": "2026-03-02"
+    },
+    {
+      "name": "Qwen3.5-2B-Base",
+      "released": "2026-03-02"
+    },
+    {
+      "name": "gemma-4-E2B",
+      "released": "2026-04-02"
+    }
+  ],
+  "concepts": {
+    "k": 20,
+    "namespaces": [
+      "us-gaap",
+      "dei"
+    ],
+    "rule": "Rank standard-taxonomy concepts by how many training companies state them in prose (text or table_prose) in the training window; ties by fact count, then name. Take the top k."
+  },
+  "near_duplicates": {
+    "shingle_words": 5,
+    "num_perm": 128,
+    "bands": 16,
+    "rows": 8,
+    "threshold": 0.8,
+    "simhash_max_distance": 3
+  },
+  "priority": [
+    "sealed",
+    "test_entity",
+    "test_time",
+    "dev",
+    "train"
+  ]
+}

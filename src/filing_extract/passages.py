@@ -6,12 +6,14 @@ text a person would read as one unit, and each fact's position in it has to be e
 
 A fact's passage is its nearest block-level ancestor (a paragraph, div, list item or table cell),
 rendered as text: no-break spaces become spaces, runs of whitespace become one space, and
-the ix:header (the hidden part of the document) is skipped. Facts are then placed in one of four
+the ix:header (the hidden part of the document) is skipped. Facts are then placed in one of five
 locations:
 
     text         in a paragraph: the material for training examples
     table        in a table cell: its magnitude comes from a header like "(in millions)"
     table_prose  a long table cell, usually a footnote laid out with a table: really prose
+    fragment     a block outside any table with fewer than three words, such as "(11,701)": almost
+                 always a table cell drawn with <div>s instead of <table>, so not prose either
     hidden       in ix:hidden: tagged but shown nowhere, so no passage can contain it
 """
 
@@ -33,6 +35,8 @@ TABLE = f"{{{XHTML}}}table"
 BREAK = f"{{{XHTML}}}br"
 SKIP = {f"{{{ns}}}header" for ns in IX_NAMESPACES}
 PROSE_CELL_WORDS = 20  # a table cell with at least this many words reads as prose
+PROSE_MIN_WORDS = 3  # a block with fewer words is a number laid out alone, not a sentence
+WORD = re.compile(r"[A-Za-z]{2,}")
 
 SCALE_WORDS = {"thousand": 3, "million": 6, "billion": 9, "trillion": 12}
 
@@ -41,7 +45,7 @@ SCALE_WORDS = {"thousand": 3, "million": 6, "billion": 9, "trillion": 12}
 class Passage:
     id: str
     block: etree._Element
-    location: str  # text, table or table_prose
+    location: str  # text, table, table_prose or fragment
     text: str
     spans: dict[int, tuple[int, int]]  # fact index -> (start, end) in text
 
@@ -133,9 +137,10 @@ def passages(doc_root: etree._Element, facts: list[Fact], doc_key: str) -> tuple
         text, spans = render(block, {id(f.element): f.index for f in block_facts})
         in_table = any(a.tag == TABLE for a in block.iterancestors()) or block.tag in (
             f"{{{XHTML}}}td", f"{{{XHTML}}}th")
+        words = len(WORD.findall(text))
         if not in_table:
-            loc = "text"
-        elif len(re.findall(r"[A-Za-z]{2,}", text)) >= PROSE_CELL_WORDS:
+            loc = "text" if words >= PROSE_MIN_WORDS else "fragment"
+        elif words >= PROSE_CELL_WORDS:
             loc = "table_prose"
         else:
             loc = "table"

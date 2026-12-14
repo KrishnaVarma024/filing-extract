@@ -153,7 +153,11 @@ def test_malformed_attributes_are_refused_by_name():
     tags = (b'<ix:nonFraction name="us-gaap:Assets" contextRef="c" unitRef="u" decimals="0" scale="six">1</ix:nonFraction>'
             b'<ix:nonFraction name="us-gaap:Assets" contextRef="c" unitRef="u" decimals="0" sign="+">1</ix:nonFraction>'
             b'<ix:nonFraction name="us-gaap:Assets" contextRef="c" unitRef="u" decimals="0" format="zz:num">1</ix:nonFraction>'
-            b'<ix:nonFraction name="us-gaap:Assets" contextRef="c" unitRef="u" decimals="0">-1</ix:nonFraction>')
+            b'<ix:nonFraction name="us-gaap:Assets" contextRef="c" unitRef="u" decimals="0">-1</ix:nonFraction>'
+            b'<ix:nonFraction name="us-gaap:Assets" contextRef="c" unitRef="u">7</ix:nonFraction>'
+            b'<ix:nonFraction name="us-gaap:Assets" contextRef="c" unitRef="u" xsi:nil="true" '
+            b'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"/>')
     doc = ixbrl.parse(head + tags + b"</p></body></html>")
-    assert dict(doc.errors) == {"bad_scale": 1, "bad_sign": 1, "unbound_format_prefix": 1, "bad_value": 1}
-    assert doc.facts == []
+    assert dict(doc.errors) == {"bad_scale": 1, "bad_sign": 1, "unbound_format_prefix": 1, "bad_value": 1,
+                                "missing_decimals": 1}
+    assert [f.is_nil for f in doc.facts] == [True]  # a nil fact needs no decimals

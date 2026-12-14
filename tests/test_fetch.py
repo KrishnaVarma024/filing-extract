@@ -10,7 +10,6 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 
 import httpx
 import pytest
@@ -32,11 +31,14 @@ def body(i):
 
 
 def submissions():
-    return {"name": "Example Corp", "filings": {"files": [], "recent": {
+    return {"name": "Example Corp", "tickers": ["EXMP"], "filings": {"files": [], "recent": {
         "accessionNumber": [accession(i) for i in range(N_DOCS)],
         "filingDate": [f"2026-0{1 + i % 9}-15" for i in range(N_DOCS)],
         "reportDate": ["2025-12-31"] * N_DOCS, "form": ["10-Q"] * N_DOCS,
         "primaryDocument": [f"doc{i}.htm" for i in range(N_DOCS)], "isInlineXBRL": [1] * N_DOCS}}}
+
+
+_SUBMISSIONS = submissions
 
 
 def doc_index(path):
@@ -52,6 +54,9 @@ def fake_client(requests, fail_once=()):
         requests.append(request.url.path)
         if request.url.path.endswith(".json"):
             return httpx.Response(200, json=submissions())
+        if request.url.path.endswith("_htm.xml"):
+            i = int(request.url.path.rsplit("doc", 1)[1].split("_")[0])
+            return httpx.Response(404) if i == 0 else httpx.Response(200, content=b"<xbrl>%d</xbrl>" % i)
         i = doc_index(request.url.path)
         if i in fail_once and i not in failed:
             failed.add(i)
@@ -206,3 +211,77 @@ def test_fetch_refuses_to_start_without_a_user_agent(tmp_path):
                        env=env, capture_output=True, text=True)
     assert r.returncode != 0 and "SEC_USER_AGENT" in r.stderr
     assert not (tmp_path / "raw").exists()  # refused before touching anything
+
+
+def test_a_cik_that_belongs_to_another_company_stops_the_run(tmp_path):
+    requests = []
+    store = Store(tmp_path / "raw")
+    try:
+        with pytest.raises(fetch.WrongCompany, match="not MSFT"):
+            fetch.run(fake_client(requests), store, [1], {"10-Q"}, "2026-01-01", "2026-12-31",
+                      log=lambda m: None, tickers={1: "MSFT"})
+    finally:
+        store.close()
+    assert requests == ["/submissions/CIK0000000001.json"]  # stopped before downloading anything
+
+
+def test_a_company_whose_submissions_list_no_tickers_is_fetched_with_a_note(tmp_path, monkeypatch):
+    # Found in the first full fetch: Pacific Gas & Electric (CIK 75488) is listed by the SEC under its
+    # preferred shares (PCG-PE), but its submissions file has "tickers": [].
+    monkeypatch.setitem(globals(), "submissions", lambda: {**_SUBMISSIONS(), "tickers": []})
+    notes, requests = [], []
+    store = Store(tmp_path / "raw")
+    try:
+        rep = fetch.run(fake_client(requests), store, [1], {"10-Q"}, "2026-01-01", "2026-12-31",
+                        log=notes.append, tickers={1: "PCG-PE"})
+    finally:
+        store.close()
+    assert rep.fetched == N_DOCS and any("can't be checked" in n for n in notes)
+
+
+def test_with_instance_fetches_and_records_each_instance(tmp_path):
+    requests = []
+    store = Store(tmp_path / "raw")
+    try:
+        rep = fetch.run(fake_client(requests), store, [1], {"10-Q"}, "2026-01-01", "2026-12-31",
+                        log=lambda m: None, with_instance=True)
+        assert rep.instances == N_DOCS - 1 and rep.missing_instances == [accession(0)]
+        sha = store.instance(accession(2))
+        assert store.path(sha, ".xml").read_bytes() == b"<xbrl>2</xbrl>"
+        again = fetch.run(fake_client(requests), store, [1], {"10-Q"}, "2026-01-01", "2026-12-31",
+                          log=lambda m: None, with_instance=True)
+        assert again.instances == 0 and again.fetched == 0  # only the missing one is asked for again
+    finally:
+        store.close()
+
+
+def test_an_old_index_gains_the_instance_column(tmp_path):
+    import sqlite3
+    (tmp_path / "raw").mkdir()
+    con = sqlite3.connect(tmp_path / "raw" / "index.sqlite")
+    con.executescript(
+        "CREATE TABLE filings (accession TEXT PRIMARY KEY, cik INTEGER NOT NULL, company TEXT, form TEXT NOT NULL,"
+        " filing_date TEXT NOT NULL, report_date TEXT, primary_document TEXT NOT NULL, url TEXT NOT NULL,"
+        " sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, fetched_at TEXT NOT NULL);")
+    con.execute("INSERT INTO filings VALUES ('a',1,'E','10-Q','2026-01-01',NULL,'d.htm','u','s',1,'t')")
+    con.commit(); con.close()
+    store = Store(tmp_path / "raw")
+    try:
+        assert store.rows()[0]["instance_sha256"] is None and store.instance("a") is None
+    finally:
+        store.close()
+
+
+def test_a_company_with_windows_gets_only_the_filings_its_group_uses(tmp_path):
+    # Documents 0..5 are filed 2026-01-15 .. 2026-06-15; the window keeps March to May, capped at 2.
+    requests = []
+    store = Store(tmp_path / "raw")
+    keep = lambda cik, filings: {acc for d, acc in sorted(filings, reverse=True) if "2026-03-01" <= d <= "2026-05-31"}  # noqa: E731
+    try:
+        rep = fetch.run(fake_client(requests), store, [1], {"10-Q"}, "2026-01-01", "2026-12-31", log=lambda m: None,
+                        windows={1: [("2026-03-01", "2026-05-31")]},
+                        keep_filings=lambda cik, f: set(sorted(keep(cik, f))[-2:]))
+        assert rep.fetched == 2 and rep.skipped_by_reason == {"outside_dates": 3, "outside_windows_or_cap": 1}
+        assert sorted(r["filing_date"] for r in store.rows()) == ["2026-04-15", "2026-05-15"]
+    finally:
+        store.close()

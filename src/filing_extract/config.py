@@ -1,0 +1,124 @@
+"""The dataset's decisions, read from configs/dataset.json, and the pure functions built on them.
+
+Everything that decides where a filing ends up lives here, as a function of the config and the
+filing's own fields (its company and its filing date), never of anything we learn by reading it.
+That's what makes the splits impossible to tune by peeking: a company's group is a hash of its CIK,
+fixed before a single filing is downloaded.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+DEFAULT = Path("configs/dataset.json")
+EVAL_SPLITS = ("test_entity", "test_time", "sealed")
+
+
+def _unit(seed: str, purpose: str, cik: int) -> float:
+    """A number in [0, 1) that depends only on the seed, the purpose and the CIK."""
+    digest = hashlib.sha256(f"{seed}|{purpose}|{int(cik)}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") / 2**64
+
+
+@dataclass(frozen=True)
+class DatasetConfig:
+    raw: dict
+    sha256: str  # of the file's bytes: manifests record it, so a changed config is a visible diff
+
+    @classmethod
+    def load(cls, path: str | Path = DEFAULT) -> DatasetConfig:
+        data = Path(path).read_bytes()
+        return cls(json.loads(data), hashlib.sha256(data).hexdigest())
+
+    @property
+    def seed(self) -> str:
+        return self.raw["seed"]
+
+    @property
+    def forms(self) -> set[str]:
+        return set(self.raw["forms"])
+
+    @property
+    def windows(self) -> dict[str, tuple[str, str]]:
+        return {k: (v[0], v[1]) for k, v in self.raw["windows"].items()}
+
+    @property
+    def force_train(self) -> set[int]:
+        return {int(c) for c in self.raw["groups"]["force_train"]}
+
+    @property
+    def exclude_from_evaluation(self) -> set[int]:
+        return {int(c) for c in self.raw["exclude_from_evaluation"]["ciks"]}
+
+    @property
+    def priority(self) -> list[str]:
+        return list(self.raw["priority"])
+
+    def rank(self, cik: int) -> float:
+        """Where the company sits in the sampling order. Taking more companies extends the same order."""
+        return _unit(self.seed, "order", cik)
+
+    def group(self, cik: int) -> str:
+        """train, dev, test_entity or sealed: a hash of the CIK, so it never depends on the data."""
+        if int(cik) in self.force_train:
+            return "train"
+        u, edge = _unit(self.seed, "group", cik), 0.0
+        order, fractions = self.raw["groups"]["order"], self.raw["groups"]["fractions"]
+        for name, fraction in zip(order, fractions):
+            edge += fraction
+            if u < edge:
+                return name
+        return order[-1]  # rounding: fractions summing to 0.9999...
+
+    def group_windows(self, group: str) -> list[tuple[str, str]]:
+        return [self.windows[w] for w in self.raw["group_windows"][group]]
+
+    def split_of(self, cik: int, filed: str) -> str | None:
+        """The split a filing belongs to, or None when its date is outside its company's windows."""
+        group = self.group(cik)
+        for name in self.raw["group_windows"][group]:
+            lo, hi = self.windows[name]
+            if lo <= filed <= hi:
+                if group == "train":
+                    return "train" if name == "history" else "test_time"
+                return group
+        return None
+
+    def keep_filings(self, cik: int, filings: list[tuple[str, str]]) -> set[str]:
+        """Of a company's (filing_date, accession) pairs, the accessions its group uses.
+
+        Inside each of the group's windows, the most recent `max_filings` (if the window has a cap),
+        newest first by date then accession. A pure function of EDGAR's history, so fetching and
+        building agree on the same filings without talking to each other.
+        """
+        group = self.group(cik)
+        keep: set[str] = set()
+        for name in self.raw["group_windows"][group]:
+            lo, hi = self.windows[name]
+            inside = sorted((f for f in filings if lo <= f[0] <= hi), reverse=True)
+            cap = self.raw.get("max_filings", {}).get(name, {}).get(group)
+            keep.update(acc for _, acc in (inside[:cap] if cap else inside))
+        return keep
+
+    def latest_model_release(self) -> str:
+        return max(m["released"] for m in self.raw["candidate_models"])
+
+    def check(self) -> list[str]:
+        """Problems with the config itself; an empty list means it is consistent."""
+        problems = []
+        w = self.windows
+        if abs(sum(self.raw["groups"]["fractions"]) - 1) > 1e-9:
+            problems.append("group fractions do not sum to 1")
+        if not w["history"][1] < w["test_time"][0]:
+            problems.append("the history window must end before test_time starts")
+        if not w["test_time"][1] < w["sealed"][0]:
+            problems.append("test_time must end before the sealed window starts")
+        if not self.latest_model_release() < w["test_time"][0]:
+            problems.append(f"test_time starts {w['test_time'][0]}, not after the latest candidate model's release "
+                            f"({self.latest_model_release()}): a candidate may have seen it in pretraining")
+        if not self.exclude_from_evaluation <= self.force_train:
+            problems.append("companies excluded from evaluation must be forced into train")
+        return problems
