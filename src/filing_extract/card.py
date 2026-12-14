@@ -29,6 +29,14 @@ def division(sic: str | None) -> str:
     return next((name for lo, hi, name in SIC_DIVISIONS if lo <= code <= hi), "Unknown")
 
 
+def example_fact(con: dict) -> str:
+    """An illustrative target fact, always for a concept that is on the list."""
+    listed = [c["concept"] for c in con["concepts"]]
+    concept = "us-gaap:DebtInstrumentFaceAmount" if "us-gaap:DebtInstrumentFaceAmount" in listed else listed[0]
+    return json.dumps({"concept": concept, "value": "500000000", "unit": "USD",
+                       "period": {"instant": "2025-12-31"}, "dims": []}, separators=(",", ":"))
+
+
 def _json(path: Path) -> dict | None:
     return json.loads(path.read_text()) if path.exists() else None
 
@@ -45,11 +53,10 @@ def render(cfg: DatasetConfig, uni: dict, con: dict, doc: dict, power: dict | No
         "",
         "Passages from US public companies' 10-K and 10-Q filings, each paired with the financial facts "
         "it states, taken from the companies' own inline XBRL tags. The task: read the passage, return "
-        "the facts as JSON. One target fact:",
+        "the facts as JSON. One target fact (illustrative):",
         "",
         "```json",
-        '{"concept":"us-gaap:LongTermDebtFairValue","value":"21800000000","unit":"USD",'
-        '"period":{"instant":"2026-03-31"},"dims":[]}',
+        example_fact(con),
         "```",
         "",
         f"Only {con['k']} concepts are targets (listed below). A passage with tagged facts but none on the "
@@ -147,6 +154,7 @@ def render(cfg: DatasetConfig, uni: dict, con: dict, doc: dict, power: dict | No
                      f"{q['target_facts_with_dims']:,} | {q['positives_with_untagged_amounts']:,} | "
                      f"{q['negatives_with_untagged_amounts']:,} |")
     mismatch = doc["dropped_passages"].get("label_mismatch", 0)
+    no_window = uni.get("rejected_by_reason", {}).get("no_filings_in_windows", 0)
     facts = sum(sum(q["target_fact_scale_checks"].values()) for q in doc["label_quality"].values())
     dims_share = sum(q["target_facts_with_dims"] for q in doc["label_quality"].values()) / facts if facts else 0.0
     lines += [
@@ -199,7 +207,15 @@ def render(cfg: DatasetConfig, uni: dict, con: dict, doc: dict, power: dict | No
         f"- {dims_share:.0%} of listed facts (outside sealed) carry a breakdown (dims), often with "
         "company-specific members a model can't know for a new company. Phase 3 scores dims as a separate field.",
         "- test_entity predates the base models' release; test_time and sealed don't.",
-        "- One language (English), one GAAP (US), large and mid-size listed companies only.",
+        f"- A company had to file in its group's windows to be sampled ({no_window} were rejected for not doing "
+        f"so). For sealed, whose window is {w['sealed'][0]} to {w['sealed'][1]}, that favours calendar-year "
+        "reporters, whose third-quarter 10-Q falls inside it.",
+        "- A few grantor trusts (commodity and currency funds) and business development companies file 10-Ks as "
+        "operating companies and are included. Their formulaic text is handled by near-duplicate clustering.",
+        "- A filing shared by co-registrants (a parent and its utility subsidiary, say) is stored once, under the "
+        "company fetched first.",
+        "- One language (English), one set of accounting rules (US GAAP), and only companies listed on NYSE or "
+        "Nasdaq that file 10-Ks and 10-Qs: no OTC companies, no foreign issuers filing 20-F or 40-F.",
         "",
         "## Hashes",
         "",

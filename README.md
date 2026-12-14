@@ -18,7 +18,22 @@ power analysis. Its full build runs on a Mac against EDGAR; the design and the c
 
 ## Results so far
 
-Phase 2's splits and their numbers arrive with the first full build. Phase 1, on a pilot of 39 filings (every 2026 10-K and 10-Q from ten large companies in ten industries):
+**Phase 2**, from 2,936 filings of 1,010 listed companies (full card:
+[`reports/phase2/dataset-card.md`](reports/phase2/dataset-card.md)):
+
+| Split | What it measures | Companies | Examples (with facts) | Detects |
+| --- | --- | ---: | ---: | ---: |
+| train | | 310 | 44,117 (8,431) | |
+| dev | model selection | 104 | 7,013 (1,466) | 2.93 pts |
+| test_entity | companies never trained on | 285 | 20,216 (4,130) | 1.83 pts |
+| test_time | known companies, filings after every candidate model's release | 298 | 21,799 (4,576) | 1.36 pts |
+| sealed | both, opened once at the end | 296 | 13,885 (2,793) | 1.89 pts |
+
+"Detects" is the smallest difference in exact match between two models each split can detect with
+80% power, under stated planning assumptions. `leakcheck` finds no company, near-copy or date
+crossing a split boundary, and CI reruns it on every pull request.
+
+**Phase 1**, on a pilot of 39 filings (every 2026 10-K and 10-Q from ten large companies in ten industries):
 
 | | |
 | --- | --- |

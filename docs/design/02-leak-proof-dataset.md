@@ -9,12 +9,12 @@ sized to detect a stated difference; the sealed hash is committed.
 
 | Condition | Status |
 | --- | --- |
-| Leak checks in CI on the real manifests | Checks built and tested against planted leaks. They run on the real manifests once the first full build is committed (`tests/test_manifests.py` skips until then). |
-| Test splits sized for a stated difference | Target stated (2 points of exact match, 80% power) and enforced in CI on the real manifests. |
-| Sealed hash committed | `data/manifests/sealed.sha256`, with the first full build. |
+| Leak checks in CI on the real manifests | Met: `tests/test_manifests.py` and the `leakcheck` step run on `data/manifests/` (107,030 examples, no leaks). |
+| Test splits sized for a stated difference | Met: test_entity detects 1.83 points of exact match and test_time 1.36, against a 2-point target at 80% power. CI fails a change that breaks this. |
+| Sealed hash committed | Met: `data/manifests/sealed.sha256` (`a3835f27...`). |
 
-The full build runs on the Mac, because EDGAR refuses requests from cloud machines. Commands and
-expected cost are at the end.
+The full build ran on the Mac, because EDGAR refuses requests from cloud machines. Results and what
+the build found are under "The first full build" below.
 
 ## The pipeline
 
@@ -135,9 +135,10 @@ Ordered by where the number appears, serialised one way (`examples.canonical_jso
 compares two strings. Values are exact decimals as text, never floats.
 
 - **Passages need words.** The first full build found filers that draw tables with `<div>`s
-  instead of `<table>`, so each cell (`(11,701)`) arrived as a one-number "paragraph": one bank's
-  10-Q gave 1,724 of them, and two such companies held 12% of test_entity. A block outside a table
-  with fewer than three words is now a `fragment`, like a table cell, and never an example.
+  instead of `<table>`, so each cell (`(11,701)`) arrived as a "paragraph" of its own: one bank's
+  10-Q gave 1,724 passages, none longer than 80 characters, and its two filings were 8% of
+  test_entity's examples. A block outside a table with fewer than three words is now a `fragment`,
+  like a table cell, and never an example.
 - **Negatives.** A tagged passage with no listed facts has target `[]`, and stays in: the model must
   learn to return nothing. Untagged passages are never used: companies tag their statements and
   notes but not, for example, the MD&A, so an untagged passage can state a listed fact that nobody
@@ -248,6 +249,43 @@ The 49 is worth noticing: about one training passage in eight was a near-verbati
 the same company's next filings (comparatives repeated with the same numbers). A random split would
 have scored the model on those.
 
+## The first full build
+
+1,010 companies, 2,936 filings, 3,871,219 numeric tags (217 refused with a named reason), 136,850
+prose passages. From `filing-extract dataset` and `power`:
+
+| Split | Companies | Filings | Examples | With facts | Detects (points) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| train | 310 | 1,210 | 44,117 | 8,431 | |
+| dev | 104 | 206 | 7,013 | 1,466 | 2.93 |
+| test_entity | 285 | 563 | 20,216 | 4,130 | 1.83 |
+| test_time | 298 | 595 | 21,799 | 4,576 | 1.36 |
+| sealed | 296 | 298 | 13,885 | 2,793 | 1.89 |
+
+It took three runs, and they found four things the synthetic tests had not:
+
+1. **Companies that only exist in 2026.** Training-group companies that first filed in 2026
+   (Cerebras, Yesway) had no training examples, so their test_time passages would have tested
+   unknown companies under the known-company label. They are now dropped (1,194 passages), and
+   `leakcheck` requires every test_time company to have train examples.
+2. **Tables drawn with `<div>`s.** One bank's 10-Q produced 1,724 passages, none longer than 80
+   characters; its two filings were 1,068 of test_entity's 13,873 examples, and bare numbers ("100,000")
+   matched across unrelated companies as near-duplicates (421 dev passages dropped as copies of
+   test_entity ones; 9 after the fix). Blocks with fewer than three words are now `fragment`s.
+3. **Power was short.** With 660 sampled companies test_entity detected 2.85 points (target 2.0).
+   Removing the fragments was estimated to bring that to about 2.3; growing the universe to 1,000
+   companies gave 1.83. The power analysis predicted it: only more companies help.
+4. **A ticker check that couldn't be satisfied.** Pacific Gas & Electric is listed by its preferred
+   shares (PCG-PE) and its submissions file has no tickers, which stopped the fetch. An empty list
+   is now noted, not treated as a different company. And a concept list chosen from the 670-company
+   universe was briefly reused for the 1,010-company one; `dataset` now refuses that.
+
+The biggest drop is `near_duplicate:train->test_time` (8,898): passages training companies repeat
+word for word, numbers included, in their 2026 filings (par value, authorised shares, debt terms).
+Kept in train, test_time would partly test memory. Separately, 5,998 of test_time's 21,799 passages
+share a training passage's wording with new numbers (`template_seen_in_train`); Phase 3 reports
+scores with and without them.
+
 ## Running it (on the Mac)
 
 ```bash
@@ -265,14 +303,13 @@ uv run filing-extract audit score
 uv run filing-extract card
 ```
 
-Expected download: about 2,000 filings. Pilot filings averaged 4 MB (large companies); a broader
-sample is likely smaller, so 6 to 9 GB and 20 to 40 minutes. If `power` reports a missed target,
-`universe --size 800` extends the list without moving anyone, then fetch, build and rerun from
-`concepts`.
+Measured on the first fetch: 1,937 filings, 5.1 GB, 20 minutes at 8 requests a second; the full
+universe is 2,936 filings. If
+`power` reports a missed target, `universe --size N` with a larger N extends the list without moving
+anyone; then fetch, build, and rerun everything from `concepts`.
 
 ## Open items
 
-- The full build, and committing `configs/universe.json`, `configs/concepts.json`,
-  `data/manifests/` and `reports/phase2/`. That makes the CI checks run on real data.
-- The hand audit (150 examples).
+- The hand audit: 150 examples from train and dev, checked by a person (`audit sample`, then
+  `audit score`), in a follow-up pull request. Until then the card reports automatic checks only.
 - Phase 3 replaces the power analysis' planning values with measured ones.

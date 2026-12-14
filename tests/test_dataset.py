@@ -232,3 +232,4 @@ def test_power_and_card_run_on_the_manifests(corpus):
     con = json.loads((root / "concepts.json").read_text())
     text = card.render(CONFIG, uni, con, doc, result, None)
     assert "test_entity" in text and doc["splits"]["sealed"]["sha256"] in text
+    assert card.example_fact(con).startswith('{"concept":"us-gaap:Revenues"')  # always a listed concept
