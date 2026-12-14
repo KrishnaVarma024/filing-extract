@@ -101,3 +101,34 @@ def test_scale_check_cases_from_the_pilot(text, value, scale, expected):
     start = text.index(number)
     fact = SimpleNamespace(value=Decimal(value), scale=scale)
     assert scale_check(text, (start, start + len(number)), fact) == expected
+
+
+DIV_TABLE = """<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+      xmlns:ixt="http://www.xbrl.org/inlineXBRL/transformation/2020-02-12"
+      xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:iso4217="http://www.xbrl.org/2003/iso4217"
+      xmlns:us-gaap="http://fasb.org/us-gaap/2025"><body>
+<div style="display:none"><ix:header><ix:resources>
+  <xbrli:context id="c"><xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">1</xbrli:identifier>
+  </xbrli:entity><xbrli:period><xbrli:instant>2025-06-30</xbrli:instant></xbrli:period></xbrli:context>
+  <xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
+</ix:resources></ix:header></div>
+<div><div>Total deposits</div>
+  <div><ix:nonFraction name="us-gaap:Deposits" contextRef="c" unitRef="usd" decimals="-3" scale="3"
+       format="ixt:num-dot-decimal" id="cell">117,236</ix:nonFraction></div></div>
+<p>&#8226;Loss on divestiture of $<ix:nonFraction name="us-gaap:GainLossOnSaleOfBusiness" contextRef="c"
+   unitRef="usd" decimals="-8" scale="9" sign="-" format="ixt:num-dot-decimal" id="bullet">0.2</ix:nonFraction> billion.</p>
+</body></html>"""
+
+
+def test_a_number_alone_in_a_div_is_a_fragment_not_prose(tmp_path):
+    # Found in the first full build: some filers draw tables with <div>s, so each cell became a
+    # one-number "paragraph" (one 10-Q gave 1,700 of them). A short bullet is still prose.
+    path = tmp_path / "div.htm"
+    path.write_text(DIV_TABLE)
+    doc = ixbrl.parse(path)
+    location, found = passages(doc.root, doc.facts, "acc-div")
+    by_id = {f.id: f for f in doc.facts}
+    assert location[by_id["cell"].index] == "fragment"
+    assert location[by_id["bullet"].index] == "text"
+    assert {p.location for p in found} == {"fragment", "text"}

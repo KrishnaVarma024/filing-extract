@@ -56,7 +56,7 @@ def filing_rows(doc: ixbrl.ParsedDocument, meta: dict) -> tuple[list[dict], list
     for f in doc.facts:
         span = span_of.get(f.index)
         pid = passage_of.get(f.index)
-        check = scale_check(text_of[pid], span, f) if pid and location[f.index] != "table" else "n/a"
+        check = scale_check(text_of[pid], span, f) if pid and location[f.index] in ("text", "table_prose") else "n/a"
         if location[f.index] in ("text", "table_prose"):
             checks[check] += 1
         facts.append({
@@ -75,7 +75,7 @@ def filing_rows(doc: ixbrl.ParsedDocument, meta: dict) -> tuple[list[dict], list
     check_of = {f["fact_index"]: f["scale_check"] for f in facts}
     rows = []
     for p in found:
-        if p.location == "table":
+        if p.location in ("table", "fragment"):
             continue
         items = []
         for idx, (s, e) in p.spans.items():

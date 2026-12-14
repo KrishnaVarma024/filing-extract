@@ -132,6 +132,10 @@ and as target the facts in it whose concept is listed:
 Ordered by where the number appears, serialised one way (`examples.canonical_json`), so exact match
 compares two strings. Values are exact decimals as text, never floats.
 
+- **Passages need words.** The first full build found filers that draw tables with `<div>`s
+  instead of `<table>`, so each cell (`(11,701)`) arrived as a one-number "paragraph": one bank's
+  10-Q gave 1,724 of them, and two such companies held 12% of test_entity. A block outside a table
+  with fewer than three words is now a `fragment`, like a table cell, and never an example.
 - **Negatives.** A tagged passage with no listed facts has target `[]`, and stays in: the model must
   learn to return nothing. Untagged passages are never used: companies tag their statements and
   notes but not, for example, the MD&A, so an untagged passage can state a listed fact that nobody
