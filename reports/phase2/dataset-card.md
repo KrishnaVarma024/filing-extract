@@ -16,20 +16,20 @@ Only 20 concepts are targets (listed below). A passage with tagged facts but non
 
 ## Splits
 
-| Split | Companies | Filings | Examples | With facts | Target facts | Filed | Template seen in train |
-| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
-| train | 310 | 1,210 | 44,117 | 8,431 | 20,228 | 2024-08-16 .. 2025-12-19 | 0 |
-| dev | 104 | 206 | 7,013 | 1,466 | 3,710 | 2025-06-26 .. 2025-12-23 | 63 |
-| test_entity | 285 | 563 | 20,216 | 4,130 | 9,957 | 2025-05-13 .. 2025-12-22 | 201 |
-| test_time | 298 | 595 | 21,799 | 4,576 | 10,662 | 2026-04-15 .. 2026-09-29 | 5,998 |
-| sealed | 296 | 298 | 13,885 | 2,793 | 6,459 | 2026-10-02 .. 2026-12-11 | 130 |
+| Split | Companies | Filings | Examples | From 10-Ks | With facts | Target facts | Filed | Template seen in train |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| train | 310 | 1,210 | 44,107 | 20,102 (46%) | 8,421 | 20,218 | 2024-08-16 .. 2025-12-19 | 0 |
+| dev | 105 | 308 | 12,929 | 6,895 (53%) | 2,689 | 6,411 | 2024-09-27 .. 2025-12-23 | 102 |
+| test_entity | 285 | 834 | 35,740 | 18,554 (52%) | 7,238 | 16,716 | 2025-01-10 .. 2025-12-22 | 338 |
+| test_time | 298 | 595 | 21,821 | 2,258 (10%) | 4,578 | 10,669 | 2026-04-15 .. 2026-09-29 | 5,998 |
+| sealed | 294 | 296 | 13,773 | 1,244 (9%) | 2,779 | 6,423 | 2026-10-02 .. 2026-12-11 | 107 |
 
 How each split is defined, and what it measures:
 
 - **train**: training-group companies, filed 2024-01-01 to 2025-12-31.
 - **dev**: other companies, same dates. Model selection only.
 - **test_entity**: companies never trained on, same dates. Measures generalisation to new companies. Its filings predate the base models' release, so pretraining may have seen them; it isolates what fine-tuning learned about companies, not contamination.
-- **test_time**: training companies' later filings, 2026-04-15 to 2026-09-30, all after the last candidate base model's release (2026-04-02). Measures generalisation to the future of known companies, on text no candidate model can have seen.
+- **test_time**: training companies' later filings, 2026-04-15 to 2026-09-30, all filed after the last candidate base model's release (2026-04-02). Measures generalisation to the future of known companies. The filings are new to every candidate; many of their sentences are not, because companies repeat last quarter's wording, and their earlier filings were public before every candidate's training cutoff.
 - **sealed**: companies never trained on, filed 2026-10-01 to 2026-12-11. Both shifts at once. Its hash is committed; it is opened once, at the end, and every opening is logged.
 
 "Template seen in train" counts evaluation passages whose wording, with numbers masked, is a near-copy of a training passage: a new quarter's figures in an old sentence. Not a leak (that is what deployment looks like), but Phase 3 reports scores with and without them.
@@ -53,7 +53,7 @@ How each split is defined, and what it measures:
 
 ## Concepts
 
-Chosen from training passages only (60,237 passages, 310 companies). Rule: Rank standard-taxonomy concepts by how many training companies state them in prose (text or table_prose) in the training window; ties by fact count, then name. Take the top k.
+Chosen from training passages only (60,243 passages, 310 companies). Rule: Rank standard-taxonomy concepts by how many training companies state them in prose (text or table_prose) in the training window; ties by fact count, then name. Take the top k.
 
 | # | Concept | Training companies | Facts |
 | ---: | --- | ---: | ---: |
@@ -78,7 +78,7 @@ Chosen from training passages only (60,237 passages, 310 companies). Rule: Rank 
 | 19 | `us-gaap:NumberOfOperatingSegments` | 142 | 594 |
 | 20 | `us-gaap:ConcentrationRiskPercentage1` | 138 | 2,316 |
 
-Next ten, not chosen: `us-gaap:EffectiveIncomeTaxRateContinuingOperations` (129), `us-gaap:ShareBasedCompensationArrangementByShareBasedPaymentAwardEquityInstrumentsOtherThanOptionsGrantsInPeriod` (127), `us-gaap:PreferredStockSharesAuthorized` (120), `us-gaap:AntidilutiveSecuritiesExcludedFromComputationOfEarningsPerShareAmount` (118), `us-gaap:IncomeTaxExpenseBenefit` (112), `us-gaap:UnrecognizedTaxBenefits` (112), `us-gaap:StockIssuedDuringPeriodSharesNewIssues` (110), `us-gaap:GoodwillImpairmentLoss` (110), `us-gaap:ShareBasedCompensationArrangementByShareBasedPaymentAwardOptionsGrantsInPeriodGross` (110), `us-gaap:LineOfCredit` (107).
+Next ten, not chosen: `us-gaap:EffectiveIncomeTaxRateContinuingOperations` (129), `us-gaap:ShareBasedCompensationArrangementByShareBasedPaymentAwardEquityInstrumentsOtherThanOptionsGrantsInPeriod` (127), `us-gaap:PreferredStockSharesAuthorized` (120), `us-gaap:AntidilutiveSecuritiesExcludedFromComputationOfEarningsPerShareAmount` (118), `us-gaap:IncomeTaxExpenseBenefit` (113), `us-gaap:UnrecognizedTaxBenefits` (112), `us-gaap:StockIssuedDuringPeriodSharesNewIssues` (110), `us-gaap:GoodwillImpairmentLoss` (110), `us-gaap:ShareBasedCompensationArrangementByShareBasedPaymentAwardOptionsGrantsInPeriodGross` (110), `us-gaap:LineOfCredit` (107).
 
 ## What was left out, and why
 
@@ -86,28 +86,29 @@ Next ten, not chosen: `us-gaap:EffectiveIncomeTaxRateContinuingOperations` (129)
 | --- | ---: |
 | conflicting_values | 4 |
 | inspected_in_phase1 | 800 |
-| label_mismatch | 73 |
-| near_duplicate:dev->sealed | 2 |
-| near_duplicate:dev->test_entity | 9 |
-| near_duplicate:test_entity->sealed | 18 |
-| near_duplicate:test_time->sealed | 60 |
-| near_duplicate:test_time->test_entity | 36 |
-| near_duplicate:train->dev | 1 |
-| near_duplicate:train->sealed | 51 |
-| near_duplicate:train->test_entity | 108 |
-| near_duplicate:train->test_time | 8,898 |
+| label_mismatch | 88 |
+| near_duplicate:dev->sealed | 3 |
+| near_duplicate:dev->test_entity | 16 |
+| near_duplicate:test_entity->sealed | 24 |
+| near_duplicate:test_time->sealed | 15 |
+| near_duplicate:test_time->test_entity | 44 |
+| near_duplicate:train->dev | 2 |
+| near_duplicate:train->sealed | 30 |
+| near_duplicate:train->test_entity | 147 |
+| near_duplicate:train->test_time | 8,895 |
 | outside_windows_or_cap | 1,309 |
-| repeat_within:dev | 1,437 |
-| repeat_within:sealed | 126 |
-| repeat_within:test_entity | 4,238 |
-| repeat_within:test_time | 4,413 |
+| related_to_a_company_in_an_earlier_group | 115 |
+| repeat_within:dev | 2,209 |
+| repeat_within:sealed | 125 |
+| repeat_within:test_entity | 6,622 |
+| repeat_within:test_time | 4,430 |
 | repeat_within:train | 7,030 |
 | test_time_company_not_in_train | 1,194 |
-| too_long | 13 |
+| too_long | 16 |
 
-`near_duplicate:a->b`: a near-copy of a passage in split b, so it went with b (the more protected side). `repeat_within:x`: one of several near-copies inside split x; the earliest was kept. Near-duplicates are found with MinHash (Jaccard >= 0.8 over 5-word shingles) and SimHash (at most 3 bits apart): 15,288 clusters had copies, 3,447 spanned splits.
+`near_duplicate:a->b`: a near-copy of a passage in split b, so it went with b (the more protected side). `repeat_within:x`: one of several near-copies inside split x; the earliest was kept. Near-duplicates are found with MinHash (Jaccard >= 0.8 over 5-word shingles) and SimHash (at most 3 bits apart): 16,097 clusters had copies, 3,442 spanned splits.
 
-Facts dropped from kept targets: 1,656 duplicate_target_fact, 19 label_mismatch_fact:bp_disagrees, 30 label_mismatch_fact:percent_disagrees, 24 label_mismatch_fact:word_disagrees.
+Facts dropped from kept targets: 2,017 duplicate_target_fact, 23 label_mismatch_fact:bp_disagrees, 35 label_mismatch_fact:percent_disagrees, 30 label_mismatch_fact:word_disagrees.
 
 ## Label quality
 
@@ -115,12 +116,12 @@ Automatic signs, per split (sealed is not read):
 
 | Split | Target facts: magnitude word agrees | No magnitude word | Plain number | With breakdown (dims) | Positives with untagged amounts | Negatives with untagged amounts |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| train | 11,633 | 1,097 | 7,087 | 13,455 | 867 | 967 |
-| dev | 1,834 | 411 | 1,379 | 2,438 | 138 | 137 |
-| test_entity | 5,366 | 633 | 3,726 | 6,458 | 428 | 465 |
-| test_time | 6,043 | 528 | 3,917 | 7,219 | 403 | 473 |
+| train | 11,632 | 1,096 | 7,079 | 13,455 | 868 | 967 |
+| dev | 3,311 | 668 | 2,297 | 4,307 | 245 | 256 |
+| test_entity | 9,535 | 1,098 | 5,731 | 11,022 | 731 | 803 |
+| test_time | 6,051 | 528 | 3,916 | 7,227 | 403 | 473 |
 
-73 passages were dropped because a listed fact's magnitude word contradicts its tag ("$94.0 billion" tagged as millions): a wrong gold label that could only teach the wrong answer.
+88 passages were dropped because a listed fact's magnitude word contradicts its tag ("$94.0 billion" tagged as millions): a wrong gold label that could only teach the wrong answer.
 
 Hand-checked sample: **not done yet** (`filing-extract audit sample`, then `audit score`).
 
@@ -130,32 +131,42 @@ Planning assumptions: two models disagree on 15% of examples; intra-cluster corr
 
 | Split | Examples | Clusters | Design effect | Detects (points of exact match) | Target |
 | --- | ---: | ---: | ---: | ---: | --- |
-| dev | 7,013 | 104 | 5.15 | 2.93 | reported |
-| test_entity | 20,216 | 285 | 5.78 | 1.83 | met (2.0) |
-| sealed | 13,885 | 296 | 4.21 | 1.89 | reported |
-| test_time | 21,799 | 595 | 3.42 | 1.36 | met (2.0) |
+| dev | 12,929 | 105 | 8.35 | 2.75 | reported |
+| dev, 10-K | 6,895 | 102 | 4.93 | 2.89 | reported |
+| dev, 10-Q | 6,034 | 104 | 4.58 | 2.98 | reported |
+| test_entity | 35,740 | 285 | 8.89 | 1.71 | met (2.0) |
+| test_entity, 10-K | 18,554 | 272 | 5.12 | 1.80 | reported |
+| test_entity, 10-Q | 17,186 | 285 | 5.01 | 1.85 | reported |
+| sealed | 13,773 | 294 | 4.20 | 1.89 | reported |
+| sealed, 10-K | 1,244 | 15 | 5.51 | 7.10 | reported |
+| sealed, 10-Q | 12,529 | 281 | 4.04 | 1.95 | reported |
+| test_time | 21,821 | 595 | 3.43 | 1.36 | met (2.0) |
+| test_time, 10-K | 2,258 | 36 | 4.91 | 5.02 | reported |
+| test_time, 10-Q | 19,563 | 559 | 3.25 | 1.40 | reported |
 
 ## Known limitations
 
 - Labels are the companies' own tags. A fact the company didn't tag is invisible: a passage can hold a listed fact and still have target `[]`. The untagged-amount counts above and the audit's negative stratum estimate how often.
 - Only tagged passages are used, and companies tag their statements and notes, not the MD&A. The model is trained and tested on note-style prose.
-- 66% of listed facts (outside sealed) carry a breakdown (dims), often with company-specific members a model can't know for a new company. Phase 3 scores dims as a separate field.
+- 67% of listed facts (outside sealed) carry a breakdown (dims), often with company-specific members a model can't know for a new company. Phase 3 scores dims as a separate field.
 - test_entity predates the base models' release; test_time and sealed don't.
+- Forms. dev and test_entity keep each company's newest 10-K and newest two 10-Qs. test_time and sealed can't: a calendar-year company files its 10-K in February or March, which falls in the gap before test_time and outside the sealed window. Their 10-Ks come from companies whose fiscal year ends in another month, and from late filers, so a 10-K score there describes those companies, not 10-Ks in general. Scores are reported per form, with the power each form allows.
 - A company had to file in its group's windows to be sampled (51 were rejected for not doing so). For sealed, whose window is 2026-10-01 to 2026-12-11, that favours calendar-year reporters, whose third-quarter 10-Q falls inside it.
 - A few grantor trusts (commodity and currency funds) and business development companies file 10-Ks as operating companies and are included. Their formulaic text is handled by near-duplicate clustering.
 - A filing shared by co-registrants (a parent and its utility subsidiary, say) is stored once, under the company fetched first.
+- Related companies in different groups (the same combined filing, or a successor) are scored only in the earliest group: ENTERGY NEW ORLEANS, LLC (71508) and ENTERGY CORP /DE/ (65984); 34088 (34088) and ExxonMobil Holdings Corp (2115436). They were found by two signs in the filing index, a filer that is another universe company and a document name only two or three companies share. A relation that leaves neither sign (two funds run by one sponsor, say) is not caught.
 - One language (English), one set of accounting rules (US GAAP), and only companies listed on NYSE or Nasdaq that file 10-Ks and 10-Qs: no OTC companies, no foreign issuers filing 20-F or 40-F.
 
 ## Hashes
 
-- config `configs/dataset.json`: `91775bbdf4f9feecbd265dc320673ad111523245c9b9bf90eb28f2bd3f702659`
-- universe `configs/universe.json`: `bfabd495fd0e0ede17a4ed1b0d1e433ef91a12e6fd487dceca630f74028e4d3b`
-- concepts `configs/concepts.json`: `3d9abe3746634ae8c166f94df755aae102c3ad1c8f6e383c7066049eef207ec0`
-- train: `945de1cd1a6b0a2affee559c77cf1b3c7ffff3924a2fd51cdabe8bc9fb01bea6`
-- dev: `b7a937c7b06c8f4d4e33be2043ba245cb02d6bdd18764087d2004fb924ad2f1d`
-- test_entity: `c06832e58b54379fa15feca3f5139ea035ca47a2cdaee5f5ed8f5c2a520d7d29`
-- test_time: `b1ea993ec1a4df3bcfc39f7b2c8cfe3bbb570d670168061ae7b85ba6520ea6c5`
-- sealed: `a3835f276d8680d89f9b6dd4a44a559d94223ea70d2579faebb721e9af1a0603`
+- config `configs/dataset.json`: `194ed860642c9fdbedf96710ad688dc8b7f2be579c281d19b266ccfb99cc6850`
+- universe `configs/universe.json`: `b546cdce938aa905e5498a0b982517fb45fe02d814394cb03140ee337c3d1b0e`
+- concepts `configs/concepts.json`: `5566bb086306dd76b118fdca451c27771a27161be48b3c6158eb54d590a77a99`
+- train: `19c1e1299fd6f5833d5a8da57ee1894770aaf646d8cb047bbc141493501fb7d5`
+- dev: `66d00eeb0f747039ca7fe240eebc61c2ab077f8f153436bd9631de5d95e5cbcd`
+- test_entity: `2eb2aeaf7f8227be40065de12c063df5c8f21eab03090875a8ad4cba0a69c0db`
+- test_time: `21c928a50439edbf9ad5b05ae503ce28c069bf18293ef49231b08b35eb3d6711`
+- sealed: `1b2e3d14e933678077704765234732440b20c09bda4510b6054cf66391592724`
 
 ## Rebuild
 
