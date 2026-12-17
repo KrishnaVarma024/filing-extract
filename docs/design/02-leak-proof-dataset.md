@@ -9,12 +9,13 @@ sized to detect a stated difference; the sealed hash is committed.
 
 | Condition | Status |
 | --- | --- |
-| Leak checks in CI on the real manifests | Met: `tests/test_manifests.py` and the `leakcheck` step run on `data/manifests/` (107,030 examples, no leaks). |
-| Test splits sized for a stated difference | Met: test_entity detects 1.83 points of exact match and test_time 1.36, against a 2-point target at 80% power. CI fails a change that breaks this. |
-| Sealed hash committed | Met: `data/manifests/sealed.sha256` (`a3835f27...`). |
+| Leak checks in CI on the real manifests | Met: `tests/test_manifests.py` and the `leakcheck` step run on `data/manifests/` (128,370 examples, no leaks). |
+| Test splits sized for a stated difference | Met: test_entity detects 1.71 points of exact match and test_time 1.36, against a 2-point target at 80% power. CI fails a change that breaks this. |
+| Sealed hash committed | Met: `data/manifests/sealed.sha256` (`1b2e3d14...`). |
 
-The full build ran on the Mac, because EDGAR refuses requests from cloud machines. Results and what
-the build found are under "The first full build" below.
+The full build ran on the Mac, because EDGAR refuses requests from cloud machines. What the
+first build found is under "The first full build"; the committed manifests are from "The
+rebuild", after the fixes in "Fixed before training".
 
 ## The pipeline
 
@@ -194,9 +195,9 @@ sizes and hash are read.
 
 ### What is in git
 
-`data/manifests/examples.parquet`: per example its id, split, CIK, accession, filing date, a
+`data/manifests/examples.parquet`: per example its id, split, CIK, accession, filing date, form, a
 128-bit content hash and its SimHash. No text, no answers. Enough for CI to recheck every rule
-without the filings, and small (about 45 bytes an example). `splits.json` holds per-split counts,
+without the filings, and small (about 42 bytes an example). `splits.json` holds per-split counts,
 dates and a SHA-256 over sorted ids and content hashes, plus every drop by reason.
 
 ### The leak checks
@@ -264,7 +265,8 @@ have scored the model on those.
 ## The first full build
 
 1,010 companies, 2,936 filings, 3,871,219 numeric tags (217 refused with a named reason), 136,850
-prose passages. From `filing-extract dataset` and `power`:
+prose passages. From `filing-extract dataset` and `power` (superseded by "The rebuild" below; kept
+here because the findings refer to these numbers):
 
 | Split | Companies | Filings | Examples | With facts | Detects (points) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -340,6 +342,40 @@ The manifests also gain each example's form, and `power` and the card report eve
 per form: test_time and sealed stay about 90% 10-Q by the calendar (calendar-year 10-Ks are filed in
 February and March, in the gap), so their 10-K scores describe companies with other fiscal years.
 
+## The rebuild
+
+After the five fixes, from `build`, `dataset`, `leakcheck` and `power` on the Mac: 3,310 filings
+(735 10-K, 2,575 10-Q; 2,936 before, because dev and test_entity now take a 10-K each), 4,454,449
+numeric tags, 161,488 prose passages, 128,370 examples, no leaks. The concept list didn't change.
+
+| Split | Companies | Filings | Examples | From 10-Ks | With facts | Detects (points) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| train | 310 | 1,210 | 44,107 | 46% | 8,421 | |
+| dev | 105 | 308 | 12,929 | 53% | 2,689 | 2.75 |
+| test_entity | 285 | 834 | 35,740 | 52% | 7,238 | 1.71 |
+| test_time | 298 | 595 | 21,821 | 10% | 4,578 | 1.36 |
+| sealed | 294 | 296 | 13,773 | 9% | 2,779 | 1.89 |
+
+What changed, and why:
+
+- **The parser fixes worked.** Refusals fell from 217 to 6, all `unsupported_format`. Inconsistent
+  duplicate groups fell from 117 to 28, the business development companies' collisions.
+- **dev and test_entity are half 10-K now** (53% and 52%, against train's 46%), and have 84% and 77%
+  more examples (dev 7,013 to 12,929; test_entity 20,216 to 35,740).
+- **More examples bought little power.** test_entity went from 1.83 points to 1.71 with 77% more
+  examples, because it still has 285 companies. The new passages come from the same companies, so
+  the design effect rose from 5.78 to 8.89 and the effective sample only from about 3,500 to 4,000,
+  under the ceiling of 285 / 0.05 = 5,700 described in "Power". Only more companies move it far.
+- **Per-form scores on new companies now have power.** test_entity's 10-K and 10-Q lines detect 1.80
+  and 1.85 points, both under the 2-point target. test_time's and sealed's 10-K lines don't: 5.02
+  points from 36 filings and 7.10 from 15 companies, so a 10-K comparison there shows only a
+  difference of five to seven points.
+- **Two sealed companies left.** The related-company rule dropped 115 examples, all from Entergy
+  Corp and ExxonMobil Holdings, the two later-group family members; sealed has 294 companies, from
+  296. Its hash changed with its contents (`a3835f27...` to `1b2e3d14...`). Nothing had opened it:
+  `reports/sealed-access.jsonl` doesn't exist yet.
+- The biggest drop is still `near_duplicate:train->test_time` (8,895, from 8,898).
+
 ## Running it (on the Mac)
 
 ```bash
@@ -358,7 +394,7 @@ uv run filing-extract card
 ```
 
 Measured on the first fetch: 1,937 filings, 5.1 GB, 20 minutes at 8 requests a second; the full
-universe is 2,936 filings. If
+universe is 3,310 filings since the per-form caps (2,936 before). If
 `power` reports a missed target, `universe --size N` with a larger N extends the list without moving
 anyone; then fetch, build, and rerun everything from `concepts`.
 

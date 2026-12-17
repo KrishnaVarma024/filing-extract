@@ -288,3 +288,10 @@ def test_power_and_card_run_on_the_manifests(corpus):
     assert "test_entity" in text and doc["splits"]["sealed"]["sha256"] in text
     assert "| test_entity, 10-K |" in text
     assert card.example_fact(con).startswith('{"concept":"us-gaap:Revenues"')  # always a listed concept
+
+
+def test_the_card_names_a_company_without_a_listing_name_by_its_cik():
+    # Exxon Mobil (34088): forced into train, but the SEC's ticker list gives XOM to its successor.
+    assert card.company_label({"cik": 65984, "name": "ENTERGY CORP /DE/"}) == "ENTERGY CORP /DE/ (65984)"
+    assert card.company_label({"cik": 34088, "name": None, "forced": True}) == "CIK 34088 (a Phase 1 pilot company)"
+    assert card.company_label({"cik": 7, "name": None, "forced": False}) == "CIK 7"

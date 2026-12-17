@@ -37,6 +37,14 @@ def example_fact(con: dict) -> str:
                        "period": {"instant": "2025-12-31"}, "dims": []}, separators=(",", ":"))
 
 
+def company_label(c: dict) -> str:
+    """'ENTERGY CORP /DE/ (65984)'. A forced pilot company can have no listing name: Exxon Mobil's
+    ticker now belongs to its successor's CIK, so the SEC's list gives its own CIK no name."""
+    if c.get("name"):
+        return f"{c['name']} ({c['cik']})"
+    return f"CIK {c['cik']}" + (" (a Phase 1 pilot company)" if c.get("forced") else "")
+
+
 def _json(path: Path) -> dict | None:
     return json.loads(path.read_text()) if path.exists() else None
 
@@ -205,7 +213,7 @@ def render(cfg: DatasetConfig, uni: dict, con: dict, doc: dict, power: dict | No
         lines.append("")
     else:
         lines += ["Not computed yet (`filing-extract power`).", ""]
-    names = {int(c["cik"]): c.get("name") or str(c["cik"]) for c in uni["companies"]}
+    labels = {int(c["cik"]): company_label(c) for c in uni["companies"]}
     lines += [
         "## Known limitations",
         "",
@@ -231,7 +239,7 @@ def render(cfg: DatasetConfig, uni: dict, con: dict, doc: dict, power: dict | No
         "company fetched first.",
         "- Related companies in different groups (the same combined filing, or a successor) are scored only in "
         "the earliest group: "
-        + "; ".join(" and ".join(f"{names.get(c, c)} ({c})" for c in family) for family in cfg.related_families)
+        + "; ".join(" and ".join(labels.get(c, f"CIK {c}") for c in family) for family in cfg.related_families)
         + ". They were found by two signs in the filing index, a filer that is another universe company and a "
         "document name only two or three companies share. A relation that leaves neither sign (two funds run by "
         "one sponsor, say) is not caught.",
