@@ -73,6 +73,9 @@ def check(manifests: str | Path = "data/manifests", config: str | Path = "config
     off = {r["cik"] for r in rows if groups.get(r["cik"]) != FAMILIES.get(r["split"])}
     if off:
         problems.append(f"rules: companies whose universe group disagrees with their split: {_sample(off)}")
+    forms = {r.get("form") for r in rows}
+    if not forms <= cfg.forms:
+        problems.append(f"rules: forms the config doesn't fetch (or no form column): {sorted(map(str, forms - cfg.forms))}")
 
     # companies
     by_family: dict[str, set[int]] = defaultdict(set)

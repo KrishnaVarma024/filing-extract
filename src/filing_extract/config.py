@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DEFAULT = Path("configs/dataset.json")
+# What the universe depends on (see DatasetConfig.selection_sha256).
+SELECTION_KEYS = ("seed", "forms", "universe", "groups", "windows", "group_windows")
 EVAL_SPLITS = ("test_entity", "test_time", "sealed")
 
 
@@ -87,12 +89,13 @@ class DatasetConfig:
                 return group
         return None
 
-    def keep_filings(self, cik: int, filings: list[tuple[str, str]]) -> set[str]:
-        """Of a company's (filing_date, accession) pairs, the accessions its group uses.
+    def keep_filings(self, cik: int, filings: list[tuple[str, str, str]]) -> set[str]:
+        """Of a company's (filing_date, accession, form) triples, the accessions its group uses.
 
-        Inside each of the group's windows, the most recent `max_filings` (if the window has a cap),
-        newest first by date then accession. A pure function of EDGAR's history, so fetching and
-        building agree on the same filings without talking to each other.
+        Inside each of the group's windows, the most recent filings up to the window's cap, newest
+        first by date then accession. A cap is a number (that many of any form) or a number per form
+        ({"10-K": 1, "10-Q": 2}). A pure function of EDGAR's history, so fetching and building agree
+        on the same filings without talking to each other.
         """
         group = self.group(cik)
         keep: set[str] = set()
@@ -100,8 +103,25 @@ class DatasetConfig:
             lo, hi = self.windows[name]
             inside = sorted((f for f in filings if lo <= f[0] <= hi), reverse=True)
             cap = self.raw.get("max_filings", {}).get(name, {}).get(group)
-            keep.update(acc for _, acc in (inside[:cap] if cap else inside))
+            if cap is None:
+                chosen = inside
+            elif isinstance(cap, dict):
+                chosen = [f for form, n in cap.items() for f in [g for g in inside if g[2] == form][:n]]
+            else:
+                chosen = inside[:cap]
+            keep.update(f[1] for f in chosen)
         return keep
+
+    def selection_sha256(self) -> str:
+        """A hash of the parts of this config the universe depends on: which companies qualify, and
+        each one's group and windows. The universe records it instead of the whole file's hash, so
+        changing a filing cap or a near-duplicate setting doesn't send it back to EDGAR (where
+        listings change: re-selecting months later could pick different companies)."""
+        part = {k: self.raw[k] for k in SELECTION_KEYS}
+        return hashlib.sha256(json.dumps(part, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    def made_this_universe(self, universe: dict) -> bool:
+        return universe.get("selection_sha256") == self.selection_sha256()
 
     def latest_model_release(self) -> str:
         return max(m["released"] for m in self.raw["candidate_models"])
@@ -121,4 +141,9 @@ class DatasetConfig:
                             f"({self.latest_model_release()}): a candidate may have seen it in pretraining")
         if not self.exclude_from_evaluation <= self.force_train:
             problems.append("companies excluded from evaluation must be forced into train")
+        for window, caps in self.raw.get("max_filings", {}).items():
+            for group, cap in caps.items():
+                if isinstance(cap, dict) and not set(cap) <= self.forms:
+                    problems.append(f"max_filings.{window}.{group} names forms that are not fetched: "
+                                    f"{sorted(set(cap) - self.forms)}")
         return problems

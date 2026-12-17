@@ -54,13 +54,39 @@ def test_split_of_follows_group_and_window():
     assert CONFIG.split_of(sealed, "2026-11-01") == "sealed"
 
 
-def test_keep_filings_takes_the_most_recent_per_window():
-    cik = next(c for c in range(1, 10**6) if CONFIG.group(c) == "test_entity")
-    filings = [("2024-02-01", "a"), ("2024-05-01", "b"), ("2025-05-01", "c"), ("2025-11-01", "d"), ("2026-05-01", "e")]
-    assert CONFIG.keep_filings(cik, filings) == {"c", "d"}  # cap 2 in history; nothing outside it
+def test_keep_filings_takes_the_most_recent_per_window_and_form():
+    # A calendar-year company: its 10-K for 2024 is filed in February 2025, then three 10-Qs.
+    filings = [("2024-11-01", "a", "10-Q"), ("2025-02-20", "k", "10-K"), ("2025-05-01", "b", "10-Q"),
+               ("2025-08-01", "c", "10-Q"), ("2025-11-01", "d", "10-Q"), ("2026-05-01", "e", "10-Q")]
+    for group in ("test_entity", "dev"):
+        cik = next(c for c in range(1, 10**6) if CONFIG.group(c) == group)
+        # The newest 10-K and the newest two 10-Qs in history; nothing outside it. With a plain cap of
+        # 2 this was {"c", "d"}: no 10-K at all, which is how the held-out splits became 90% 10-Q.
+        assert CONFIG.keep_filings(cik, filings) == {"k", "c", "d"}
     train = next(c for c in range(1, 10**6) if CONFIG.group(c) == "train")
-    filings.append(("2025-12-01", "f"))
+    filings.append(("2025-12-01", "f", "10-Q"))
     assert CONFIG.keep_filings(train, filings) == {"b", "c", "d", "f", "e"}  # newest 4 in history, all of test_time
+
+
+def test_a_company_without_a_10k_in_the_window_keeps_its_10qs():
+    cik = next(c for c in range(1, 10**6) if CONFIG.group(c) == "test_entity")
+    filings = [("2025-05-01", "b", "10-Q"), ("2025-08-01", "c", "10-Q"), ("2025-11-01", "d", "10-Q")]
+    assert CONFIG.keep_filings(cik, filings) == {"c", "d"}
+
+
+def test_the_universe_hash_ignores_settings_the_universe_does_not_use():
+    raw = json.loads(json.dumps(CONFIG.raw))
+    raw["max_filings"]["history"]["test_entity"] = 3
+    raw["near_duplicates"]["threshold"] = 0.7
+    assert DatasetConfig(raw, "x").selection_sha256() == CONFIG.selection_sha256()
+    raw["seed"] = "another seed"  # moves every company's group
+    assert DatasetConfig(raw, "x").selection_sha256() != CONFIG.selection_sha256()
+
+
+def test_a_cap_on_a_form_that_is_not_fetched_is_a_config_problem():
+    raw = json.loads(json.dumps(CONFIG.raw))
+    raw["max_filings"]["history"]["dev"] = {"10-K": 1, "20-F": 2}
+    assert any("not fetched" in p for p in DatasetConfig(raw, "x").check())
 
 
 # --- the universe walk, against a fake EDGAR ---------------------------------------------------
@@ -147,11 +173,11 @@ def test_fetch_reads_the_universe_with_each_groups_windows(tmp_path):
     real = DatasetConfig.load(path)
     sealed = next(c for c in CIKS if real.group(c) == "sealed")
     train = next(c for c in CIKS if real.group(c) == "train")
-    uni = {"config_sha256": real.sha256, "companies": [{"cik": sealed, "ticker": "S"}, {"cik": train, "ticker": "T"}]}
+    uni = {"selection_sha256": real.selection_sha256(), "companies": [{"cik": sealed, "ticker": "S"}, {"cik": train, "ticker": "T"}]}
     (tmp_path / "u.json").write_text(json.dumps(uni))
     sel = fetch.load_universe(tmp_path / "u.json", path)
     assert sel["windows"][sealed] == [real.windows["sealed"]]
     assert sel["windows"][train] == [real.windows["history"], real.windows["test_time"]]
-    (tmp_path / "u.json").write_text(json.dumps({**uni, "config_sha256": "other"}))
+    (tmp_path / "u.json").write_text(json.dumps({**uni, "selection_sha256": "other"}))
     with pytest.raises(SystemExit, match="different"):
         fetch.load_universe(tmp_path / "u.json", path)

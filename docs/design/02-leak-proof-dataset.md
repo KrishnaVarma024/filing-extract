@@ -60,8 +60,8 @@ quietly shapes later choices.
 | Group | Share of sampled companies | Filings per company | What it is for |
 | --- | ---: | --- | --- |
 | train | 30% | newest 4 in history, every one in test_time | training, and the test_time split |
-| dev | 10% | newest 2 in history | choosing models and settings |
-| test_entity | 30% | newest 2 in history | new companies |
+| dev | 10% | newest 10-K and newest two 10-Qs in history | choosing models and settings |
+| test_entity | 30% | newest 10-K and newest two 10-Qs in history | new companies |
 | sealed | 30% | every one in the sealed window | new companies and new dates, opened once |
 
 A company's group is `sha256(seed | "group" | CIK)` mapped onto these shares: a function of the CIK
@@ -71,6 +71,13 @@ The shares look odd (as many test companies as training ones) until you see the 
 detecting a difference on new companies is limited by how many companies there are, not by how many
 passages each contributes. So held-out groups get many companies with few filings each, and the cap
 on filings keeps the download small.
+
+The held-out cap counts forms, not just filings. The first build used "newest 2", and for a
+calendar-year company the newest two history filings are its second- and third-quarter 10-Qs: dev and
+test_entity came out 10% 10-K, against 46% in train. A 10-K yields about 2.6 times as many passages
+as a 10-Q, and some listed concepts live only in 10-Ks (the public float is printed only on a 10-K
+cover), so the held-out score was mostly a 10-Q score. train's "newest 4" already holds one 10-K and
+three 10-Qs for most companies.
 
 ### Which dates
 
@@ -82,7 +89,8 @@ on filings keeps the download small.
 | sealed | 2026-10-01 to 2026-12-11 | sealed companies |
 
 test_time must start after every candidate base model was released, so no candidate can have read
-those filings in pretraining. The candidates are frozen now, before Phase 3's bake-off:
+those filings in pretraining. Their sentences are another matter: companies repeat last quarter's
+wording, and their earlier filings were public before every candidate's training cutoff. The candidates are frozen now, before Phase 3's bake-off:
 
 | Candidate | Released |
 | --- | --- |
@@ -147,7 +155,9 @@ compares two strings. Values are exact decimals as text, never floats.
   so dropping them would make most targets ambiguous (two "revenues" for two segments).
   Many members are company-specific; Phase 3 scores dims as a field of its own.
 - **Left out, and counted:** a listed fact whose magnitude word contradicts its tag
-  (`label_mismatch`: the gold answer is wrong), two values for the same fact (`conflicting_values`),
+  (`label_mismatch`: the gold answer is wrong), two values for the same fact (`conflicting_values`,
+compared exactly: stricter than the duplicate rule in the build report, on purpose, since a target
+holds one value per fact),
   passages over 4,000 characters. Dropped from a target, also counted: nil facts and second tags of
   the same fact.
 
@@ -162,8 +172,10 @@ A pair at similarity s becomes a candidate with probability 1 - (1 - s^8)^16:
 
 SimHash (64 bits over 3-word shingles, at most 3 bits apart) is a second detector, built on a
 different idea (bit votes, not set overlap). Both detectors' links are joined into clusters with
-union-find. Shingles keep the numbers, so "the same sentence with this quarter's figures" is **not**
-a near-duplicate: that is what deployment looks like. Instead, `template_seen_in_train` marks
+union-find. Shingles keep the numbers, so "the same sentence with this quarter's figures" is usually
+**not** a near-duplicate: that is what deployment looks like. Usually, because one changed number
+alters only the five shingles that contain it: a 90-word passage with one new figure is still at
+about 0.88, above the threshold. Instead, `template_seen_in_train` marks
 evaluation passages whose numbers-masked wording matches a training passage, so Phase 3 can report
 scores with and without them.
 
@@ -281,10 +293,39 @@ It took three runs, and they found four things the synthetic tests had not:
    universe was briefly reused for the 1,010-company one; `dataset` now refuses that.
 
 The biggest drop is `near_duplicate:train->test_time` (8,898): passages training companies repeat
-word for word, numbers included, in their 2026 filings (par value, authorised shares, debt terms).
-Kept in train, test_time would partly test memory. Separately, 5,998 of test_time's 21,799 passages
+in their 2026 filings. Rebuilding the clusters for 15 training companies (566 dropped copies) shows
+what they are: 80% carry no listed fact at all, 17% carry exactly the facts their test_time copy
+holds (mostly debt terms and segment counts; par values rarely), and 3% the same concepts with
+new numbers. Kept in train, that 17% would put test answers in the training set. Separately, 5,998 of test_time's 21,799 passages
 share a training passage's wording with new numbers (`template_seen_in_train`); Phase 3 reports
 scores with and without them.
+
+## Fixed before training
+
+Working through the Phase 2 exercises turned up four problems, fixed together because each one
+means a rebuild, and a rebuild is only allowed before Phase 3 trains anything:
+
+1. **"nil" refused.** All 211 `bad_value` refusals were the word "nil" under the SEC's
+   `numwordsen`, which the SEC's own implementation (Arelle's EDGAR plugin) reads as zero. Phase 1's
+   crosscheck couldn't catch it: plain Arelle skips the SEC's transforms. One dev example had lost
+   its target fact ("Depreciation expense was nil..."), and two tags sat in a sealed filing. The six
+   `unsupported_format` refusals stay refused: they are typed-wrong US numbers under Indian-grouping
+   formats, and reading them would give values off by 10 and 1,000 times.
+2. **The duplicate rule.** The build report called duplicates consistent when they agreed after
+   rounding to the less precise one's decimals. 89 of its 117 alarms were false: a rounded number
+   can't be rounded again (2,350,000 at -4 and 2,300,000 at -5 both come from, say, 2,346,000). Now
+   it follows XBRL International's note on duplicate facts: the ranges the values stand for overlap,
+   and values with the same decimals are equal. The 28 left are real, all in three business
+   development companies' schedules of investments. Targets keep the exact comparison.
+3. **The held-out filing cap**, now per form (see "Which group").
+4. **The universe's hash.** `configs/universe.json` recorded the whole config's hash, so changing a
+   cap would have meant selecting the universe again from EDGAR, where listings change. It now records
+   `selection_sha256`, a hash of only the settings it depends on (seed, forms, universe, groups,
+   windows); the committed file was restamped after checking that those settings are unchanged.
+
+The manifests also gain each example's form, and `power` and the card report every evaluation split
+per form: test_time and sealed stay about 90% 10-Q by the calendar (calendar-year 10-Ks are filed in
+February and March, in the gap), so their 10-K scores describe companies with other fiscal years.
 
 ## Running it (on the Mac)
 
@@ -313,3 +354,9 @@ anyone; then fetch, build, and rerun everything from `concepts`.
 - The hand audit: 150 examples from train and dev, checked by a person (`audit sample`, then
   `audit score`), in a follow-up pull request. Until then the card reports automatic checks only.
 - Phase 3 replaces the power analysis' planning values with measured ones.
+- The manifest's `n_target` column tells, for every sealed example, how many facts it holds. The
+  power analysis needs it to count positives; computing sealed's power inside `dataset` and
+  committing only the result would let the column go for sealed rows.
+- A fact-level leak check (the same fact in two splits, in different words). On the non-sealed
+  splits no pair of companies shares two distinct rare facts; the check belongs in `leakcheck`,
+  with sealed's side computed inside `dataset` and only counts committed.

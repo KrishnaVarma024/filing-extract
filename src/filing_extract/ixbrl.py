@@ -26,7 +26,7 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from decimal import ROUND_HALF_EVEN, Decimal
+from decimal import Decimal
 from pathlib import Path
 
 from lxml import etree
@@ -116,9 +116,9 @@ class ParsedDocument:
     def duplicates(self) -> dict:
         """Facts reported more than once for the same concept, period, breakdown and unit.
 
-        Filings repeat numbers on purpose (revenue appears on the income statement and again in
-        the MD&A), so duplicates are normal. They must agree, though: "consistent" here means equal
-        after rounding both to the less precise one's `decimals`, which is how XBRL defines it.
+        Filings repeat numbers on purpose (revenue appears on the income statement and again in a
+        note), so duplicates are normal. They must agree, though, in the sense XBRL International
+        defines (see `_consistent`).
         """
         groups = defaultdict(list)
         for f in self.facts:
@@ -146,21 +146,31 @@ def canonical(value: Decimal) -> str:
     return s
 
 
-def _round(value: Decimal, decimals: str | None) -> Decimal:
+def _interval(value: Decimal, decimals: str | None) -> tuple[Decimal, Decimal]:
+    """The values a reported number stands for: 2,500 at decimals -2 means anything in [2450, 2550]."""
     if decimals in (None, "INF"):
-        return value
-    return value.quantize(Decimal(1).scaleb(-int(decimals)), rounding=ROUND_HALF_EVEN)
+        return value, value
+    half = Decimal(5).scaleb(-int(decimals) - 1)
+    return value - half, value + half
 
 
 def _consistent(group: list[Fact]) -> bool:
-    values = {f.value for f in group}
-    if len(values) == 1:
-        return True
-    finite = [int(f.decimals) for f in group if f.decimals not in (None, "INF")]
-    if not finite:
+    """Consistent duplicates, as "Handling Duplicate Facts in XBRL and Inline XBRL 1.0" (XBRL
+    International, 2025) defines them: the closed intervals the values stand for overlap, and
+    values reported to the same accuracy are equal.
+
+    Rounding the more precise value to the less precise one's decimals and comparing is not the
+    same: a rounded number can't be rounded again. 2,346,000 is reported as 2,350,000 (decimals -4)
+    and 2,300,000 (-5); re-rounding 2,350,000 to -5 gives 2,400,000, a false alarm. The first full
+    build had 89 of those among 117 alarms.
+    """
+    by_accuracy: dict = defaultdict(set)
+    for f in group:
+        by_accuracy[f.decimals].add(f.value)
+    if any(len(values) > 1 for values in by_accuracy.values()):
         return False
-    least = str(min(finite))
-    return len({_round(f.value, least) for f in group}) == 1
+    lows, highs = zip(*(_interval(f.value, f.decimals) for f in group))
+    return max(lows) <= min(highs)
 
 
 class _Errors:

@@ -7,8 +7,9 @@ configs/concepts.json. Outputs:
 
     data/processed/dataset/<split>.parquet   train, dev, test_entity, test_time   (not in git)
     data/processed/sealed/sealed.parquet     the sealed split, read only by sealed.open  (not in git)
-    data/manifests/examples.parquet          one row per example: id, split, company, filing, date,
-                                             content hash, SimHash. No text, no answers.   (in git)
+    data/manifests/examples.parquet          one row per example: id, split, company, filing, form,
+                                             date, content hash, SimHash, number of target facts.
+                                             No text, no answers.   (in git)
     data/manifests/splits.json               per split: counts, companies, dates, a SHA-256 over
                                              its sorted ids and content hashes; what was dropped (in git)
     data/manifests/sealed.sha256             the sealed split's hash, alone, so a swap is a diff (in git)
@@ -47,7 +48,8 @@ from .config import EVAL_SPLITS, DatasetConfig
 
 SPLITS = ("train", "dev", "test_entity", "test_time", "sealed")
 PASSAGE_LEVEL = {"too_long", "label_mismatch", "conflicting_values"}
-MANIFEST_COLUMNS = ("example_id", "split", "cik", "accession", "filing_date", "content_sha", "simhash", "n_target")
+MANIFEST_COLUMNS = ("example_id", "split", "cik", "accession", "form", "filing_date", "content_sha", "simhash",
+                    "n_target")
 
 
 def split_hash(rows: list[dict]) -> str:
@@ -69,7 +71,7 @@ def candidates(passages: list[dict], cfg: DatasetConfig, groups: dict[int, str],
     """
     filings: dict[int, set[tuple[str, str]]] = defaultdict(set)
     for r in fetched if fetched is not None else passages:
-        filings[int(r["cik"])].add((r["filing_date"], r["accession"]))
+        filings[int(r["cik"])].add((r["filing_date"], r["accession"], r["form"]))
     keep = {cik: cfg.keep_filings(cik, sorted(f)) for cik, f in filings.items() if cik in groups}
     out, dropped, facts_dropped = [], Counter(), Counter()
     for r in passages:
@@ -185,6 +187,7 @@ def summary(rows: list[dict]) -> dict:
         "target_facts": sum(r["n_target"] for r in rows),
         "companies": len({r["cik"] for r in rows}),
         "filings": len({r["accession"] for r in rows}),
+        "examples_by_form": dict(sorted(Counter(r["form"] for r in rows).items())),
         "first_filed": min((r["filing_date"] for r in rows), default=None),
         "last_filed": max((r["filing_date"] for r in rows), default=None),
         "template_seen_in_train": sum(bool(r.get("template_seen_in_train")) for r in rows),
@@ -218,9 +221,11 @@ def run(data_dir: str | Path, cfg_path: str | Path, universe_path: str | Path, c
     cfg = DatasetConfig.load(cfg_path)
     uni = json.loads(Path(universe_path).read_text())
     con = json.loads(Path(concepts_path).read_text())
-    for name, doc in (("universe", uni), ("concepts", con)):
-        if doc["config_sha256"] != cfg.sha256:
-            raise SystemExit(f"the {name} file was made with a different {cfg_path}: regenerate it first")
+    if not cfg.made_this_universe(uni):
+        raise SystemExit(f"{universe_path} was made with different selection settings in {cfg_path}: "
+                         "rerun `filing-extract universe`")
+    if con["config_sha256"] != cfg.sha256:
+        raise SystemExit(f"{concepts_path} was made with a different {cfg_path}: run `filing-extract concepts` again")
     if con.get("universe_sha256") != file_sha256(universe_path):
         raise SystemExit(f"{concepts_path} was chosen from a different {universe_path}: run `filing-extract concepts` "
                          "again, so the concept list comes from this universe's training companies")

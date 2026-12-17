@@ -31,12 +31,13 @@ def prose(rng, amount):
 
 
 def filing(cik, filed, texts, accession=None):
+    form = "10-K" if filed[5:7] in ("02", "03") else "10-Q"  # calendar-year companies: annual reports in Q1
     rows = []
     for t in texts:
         shown = t.split("$")[1].split(" ")[0]
         value = str(int(float(shown) * 1_000_000))
         rows.append(passage(t, [fact(t, shown, "us-gaap:Revenues", value, check="word_agrees")], cik=cik, filed=filed,
-                            accession=accession))
+                            accession=accession, form=form))
     return rows
 
 
@@ -53,7 +54,7 @@ def corpus(tmp_path_factory):
             rows += filing(c, filed, [prose(rng, rng.randint(1, 999)) for _ in range(4)])
     for c in dev:
         rows += filing(c, "2025-08-01", [prose(rng, rng.randint(1, 999)) for _ in range(4)])
-    for c in entity:  # three history filings; the cap keeps the newest two
+    for c in entity:  # two 10-Ks and a 10-Q in history; the cap keeps the newer 10-K and the 10-Q
         for filed in ("2024-03-01", "2025-03-01", "2025-09-01"):
             rows += filing(c, filed, [prose(rng, rng.randint(1, 999)) for _ in range(3)])
     for c in sealed_c:
@@ -81,7 +82,7 @@ def corpus(tmp_path_factory):
     companies = [{"cik": c, "ticker": f"T{c}", "name": f"Co {c}", "exchange": "NYSE", "group": CONFIG.group(c),
                   "rank": CONFIG.rank(c), "forced": c == pilot, "sic": "3571"}
                  for c in train + dev + entity + sealed_c + [pilot, newcomer]]
-    (root / "universe.json").write_text(json.dumps({"config_sha256": CONFIG.sha256, "companies": companies,
+    (root / "universe.json").write_text(json.dumps({"selection_sha256": CONFIG.selection_sha256(), "companies": companies,
                                                     "rejected_by_reason": {}}))
     (root / "concepts.json").write_text(json.dumps({
         "config_sha256": CONFIG.sha256, "universe_sha256": dataset.file_sha256(root / "universe.json"), "rule": "test", "k": 2, "input": {"passages": 1, "companies": 1, "filings": 1},
@@ -107,9 +108,9 @@ def test_splits_have_the_right_companies_and_drops_are_counted(corpus):
     assert d["repeat_within:train"] == 1
     assert d["inspected_in_phase1"] == 1  # the pilot's test_time passage; its history passage trains
     assert d["test_time_company_not_in_train"] == 2  # the newcomer has nothing to be known from
-    # The gap filing (1 passage); each test_entity company's filings beyond the newest two (3 passages
-    # each); and for the company holding the planted copy, that extra filing pushes out one more (3).
-    assert d["outside_windows_or_cap"] == 1 + 2 * 3 + 3
+    # The gap filing (1 passage) and each test_entity company's older 10-K (3 passages each). The
+    # planted copy's extra 10-Q fits: test_entity keeps the newest 10-K and the newest two 10-Qs.
+    assert d["outside_windows_or_cap"] == 1 + 2 * 3
 
 
 def test_the_built_splits_pass_every_leak_check(corpus):
@@ -147,6 +148,7 @@ def _first(rows, split):
      "near copies:"),
     ("moved example", lambda rows: _first(rows, "dev").update(split="train"), "rules:"),
     ("swapped sealed content", lambda rows: _first(rows, "sealed").update(content_sha="0" * 32), "hashes:"),
+    ("unfetched form", lambda rows: _first(rows, "dev").update(form="8-K"), "rules:"),
 ])
 def test_each_planted_leak_is_caught(corpus, tmp_path, name, edit, expect):
     root, _, _ = corpus
@@ -228,8 +230,14 @@ def test_power_and_card_run_on_the_manifests(corpus):
     rows = pq.read_table(root / "manifests" / "examples.parquet").to_pylist()
     result = power.analyse(rows)
     assert result["splits"]["test_entity"]["all"]["clusters"] == 2
+    # Each form gets its own power line: the evaluation splits are mostly 10-Qs.
+    te = result["splits"]["test_entity"]
+    assert te["10-K"]["examples"] + te["10-Q"]["examples"] == te["all"]["examples"]
+    assert doc["splits"]["test_entity"]["examples_by_form"] == {"10-K": te["10-K"]["examples"],
+                                                                "10-Q": te["10-Q"]["examples"]}
     uni = json.loads((root / "universe.json").read_text())
     con = json.loads((root / "concepts.json").read_text())
     text = card.render(CONFIG, uni, con, doc, result, None)
     assert "test_entity" in text and doc["splits"]["sealed"]["sha256"] in text
+    assert "| test_entity, 10-K |" in text
     assert card.example_fact(con).startswith('{"concept":"us-gaap:Revenues"')  # always a listed concept

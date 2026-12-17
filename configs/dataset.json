@@ -78,11 +78,17 @@
   "max_filings": {
     "history": {
       "train": 4,
-      "dev": 2,
-      "test_entity": 2
+      "dev": {
+        "10-K": 1,
+        "10-Q": 2
+      },
+      "test_entity": {
+        "10-K": 1,
+        "10-Q": 2
+      }
     }
   },
-  "max_filings_note": "Per company and window, keep the most recent N filings. More filings of one company add near-copies of its boilerplate, not independent evidence.",
+  "max_filings_note": "Per company and window, keep the most recent N filings, or the most recent N of each form. More filings of one company add near-copies of its boilerplate, not independent evidence. dev and test_entity take the newest 10-K as well as the newest two 10-Qs: with a plain 'newest 2', a calendar-year company's held-out filings were both 10-Qs, and only 10% of their examples came from 10-Ks against 46% of train's. train keeps its newest 4, which for most companies is already one 10-K and three 10-Qs.",
   "exclude_from_evaluation": {
     "ciks": [
       320193,

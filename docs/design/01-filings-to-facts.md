@@ -56,10 +56,13 @@ counted under one of `missing_context`, `missing_unit`, `bad_context`, `bad_unit
 or `bad_sign`, with up to five samples each. Every `ix:nonFraction` element ends up as exactly one
 fact or one refusal, and a test checks that invariant.
 
-**Duplicates must be consistent.** Filings repeat numbers on purpose. XBRL calls two duplicates
-consistent when they're equal after rounding both to the less precise one's `decimals`: "$94.0
-billion" (decimals -8) and "$94,012 million" (decimals -6) agree. The report counts inconsistent
-groups; Phase 2 decides what to do with them.
+**Duplicates must be consistent.** Filings repeat numbers on purpose. XBRL International calls
+duplicates consistent when the ranges their values stand for overlap and values with the same
+`decimals` are equal: "$94.0 billion" (decimals -8, so anything from 93.95 to 94.05 billion) and
+"$94,012 million" (decimals -6) agree. The report counts inconsistent groups; Phase 2 decides what to
+do with them. (This note first said "equal after rounding to the less precise one's decimals"; the
+first full build showed why that's wrong: a rounded number can't be rounded again. See the Phase 2
+note, "Fixed before training".)
 
 **Nested and hidden tags.** One number can carry two tags, one inside the other; both are facts,
 with the same value and the same span. Tags inside `ix:hidden` are real facts that appear nowhere

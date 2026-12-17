@@ -106,13 +106,16 @@ _SCALES = {"thousand": 10**3, "million": 10**6, "billion": 10**9, "trillion": 10
 
 
 def num_words_en(text: str) -> Decimal:
-    """'twenty-one' -> 21, 'no' / 'none' -> 0 (the SEC's ixt-sec:numwordsen).
+    """'twenty-one' -> 21, 'no' / 'none' / 'nil' -> 0 (the SEC's ixt-sec:numwordsen).
 
-    Filings use it for small counts in prose: "three reportable segments", "no material weaknesses".
+    Filings use it for small counts in prose: "three reportable segments", "no material weaknesses",
+    "depreciation expense was nil". The SEC's own implementation (Arelle's EDGAR plugin,
+    transform/__init__.py) reads the zero words as ([Nn]o(ne)?|[Nn]il); refusing "nil" cost the
+    first full build 211 facts from 35 companies.
     """
     words = re.sub(r"[-,]", " ", text.strip().lower()).split()
     words = [w for w in words if w != "and"]
-    if words in (["no"], ["none"]):
+    if words in (["no"], ["none"], ["nil"]):
         return Decimal(0)
     if not words:
         raise TransformError("no words")
