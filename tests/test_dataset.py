@@ -4,6 +4,7 @@ import itertools
 import json
 import random
 import shutil
+import tempfile
 from pathlib import Path
 
 import pyarrow as pa
@@ -169,6 +170,52 @@ def test_a_test_time_company_with_no_training_examples_is_caught(corpus, tmp_pat
     root, _, c = corpus
     problems = tampered(root, tmp_path, lambda rows: _first(rows, "test_time").update(cik=c["newcomer"]))
     assert any(p.startswith("companies:") and "no train examples" in p for p in problems)
+
+
+def _config_with_family(tmp_path, family):
+    raw = json.loads(CONFIG_PATH.read_text())
+    raw["related_companies"]["families"].append(family)
+    path = tmp_path / "dataset.json"
+    path.write_text(json.dumps(raw))
+    return DatasetConfig.load(path), path
+
+
+def test_a_related_company_in_a_later_group_is_never_scored(tmp_path):
+    # Entergy's case: a training company files the same combined document as a sealed company.
+    train_c, sealed_c = ciks("train", 1)[0], ciks("sealed", 1)[0]
+    cfg, _ = _config_with_family(tmp_path, [train_c, sealed_c])
+    rng = random.Random(3)
+    rows = filing(train_c, "2025-05-01", [prose(rng, 11)]) + filing(sealed_c, "2026-11-02", [prose(rng, 12)])
+    groups = {train_c: "train", sealed_c: "sealed"}
+    found, dropped, _ = dataset.candidates(rows, cfg, groups, set(LISTED))
+    assert {e["split"] for e in found} == {"train"}
+    assert dropped["related_to_a_company_in_an_earlier_group"] == 1
+
+
+def test_related_companies_in_two_splits_are_caught(corpus, tmp_path):
+    root, _, c = corpus
+    _, path = _config_with_family(tmp_path, [c["train"][0], c["sealed"][0]])
+    problems = leakcheck.check(root / "manifests", path, root / "universe.json", root / "concepts.json")
+    assert any(p.startswith("companies: related companies") for p in problems)
+
+
+def test_unlisted_related_companies_are_found_in_the_filing_index():
+    train_c, sealed_c, other = ciks("train", 1)[0], ciks("sealed", 2)[0], ciks("test_entity", 1)[0]
+    groups = {train_c: "train", sealed_c: "sealed", other: "test_entity"}
+
+    def row(cik, accession, doc):
+        return {"cik": cik, "accession": accession, "primary_document": doc}
+
+    filed_by_the_other = [row(train_c, f"{sealed_c:010d}-25-000012", "abc-20241231.htm")]
+    assert dataset.related_suspects(filed_by_the_other, groups, CONFIG) == [sorted([train_c, sealed_c])]
+    same_documents = [row(train_c, f"{train_c:010d}-25-1", "xyz-20250930.htm"),
+                      row(sealed_c, f"{sealed_c:010d}-26-1", "xyz-20260930.htm")]
+    assert dataset.related_suspects(same_documents, groups, CONFIG) == [sorted([train_c, sealed_c])]
+    # A filing agent's template (Toppan Merrill's tmb-) is shared by many companies: not a sign.
+    template = [row(c_, f"{c_:010d}-25-1", "tmb-20250930x10q.htm") for c_ in (train_c, sealed_c, other, 1, 2)]
+    assert dataset.related_suspects(template, {**groups, 1: "dev", 2: "dev"}, CONFIG) == []
+    cfg, _ = _config_with_family(Path(tempfile.mkdtemp()), [train_c, sealed_c])
+    assert dataset.related_suspects(same_documents, groups, cfg) == []  # listed: known, and handled
 
 
 def test_a_concept_list_from_another_universe_is_refused(corpus, tmp_path):

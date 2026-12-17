@@ -18,7 +18,9 @@ How a passage reaches a split, in order:
 
     1. Its company is in the universe, and its filing is one its group uses (window and cap).
     2. A company inspected by hand in Phase 1 may train but is never scored: its evaluation
-       passages are dropped.
+       passages are dropped. So are those of a company related to one in an earlier group (the
+       config's related_companies: the same combined filing, or a successor). Before anything,
+       `related_suspects` looks for unlisted relations in the store's index and stops the build.
     3. examples.make turns it into an example, or drops it with a reason.
     3b. test_time measures known companies' later filings, so a training-group company with nothing
        in train (one that first filed in 2026, say) can't be in it: its test_time passages are
@@ -36,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -86,6 +89,9 @@ def candidates(passages: list[dict], cfg: DatasetConfig, groups: dict[int, str],
         if split in EVAL_SPLITS and cik in cfg.exclude_from_evaluation:
             dropped["inspected_in_phase1"] += 1
             continue
+        if split != "train" and cfg.scored_elsewhere(cik):
+            dropped["related_to_a_company_in_an_earlier_group"] += 1
+            continue
         example, counts = ex.make(r, concepts, max_chars)
         for k, v in counts.items():
             (dropped if k in PASSAGE_LEVEL else facts_dropped)[k] += v
@@ -94,6 +100,37 @@ def candidates(passages: list[dict], cfg: DatasetConfig, groups: dict[int, str],
             out.append(example)
     out.sort(key=lambda e: e["example_id"])
     return out, dropped, facts_dropped
+
+
+def related_suspects(fetched: list[dict], groups: dict[int, str], cfg: DatasetConfig) -> list[list[int]]:
+    """Pairs of companies in different groups whose filings say they are related, not yet listed
+    in the config (as a family, or as reviewed and unrelated). Two signs, both from the store's index:
+
+    - one company's filing was filed by the other: the accession number starts with the filer's
+      CIK (0000065984-25-000012 is Entergy Corp's combined 10-K, filed for Entergy New Orleans too);
+    - their documents share a name stem that at most three companies use (xom-20260930.htm: Exxon
+      Mobil, and the holding company that succeeded it in 2026). Filing agents' templates (tmb-)
+      are shared by many companies and don't count.
+    """
+    pairs: set[tuple[int, int]] = set()
+    stems: dict[str, set[int]] = defaultdict(set)
+    for r in fetched:
+        cik = int(r["cik"])
+        filer = int(r["accession"][:10])
+        if filer != cik and filer in groups:
+            pairs.add((min(cik, filer), max(cik, filer)))
+        m = re.match(r"([a-z][a-z0-9]*)-\d{8}", r.get("primary_document") or "")
+        if m:
+            stems[m.group(1)].add(cik)
+    for ciks in stems.values():
+        if 2 <= len(ciks) <= 3:
+            ordered = sorted(ciks)
+            pairs.update((a, b) for i, a in enumerate(ordered) for b in ordered[i + 1:])
+    known = {tuple(sorted(p)) for p in cfg.reviewed_unrelated}
+    for family in cfg.related_families:
+        known.update((a, b) for a in family for b in family if a < b)
+    return [list(p) for p in sorted(pairs)
+            if p not in known and p[0] in groups and p[1] in groups and groups[p[0]] != groups[p[1]]]
 
 
 def drop_unknown_test_time(examples: list[dict]) -> tuple[list[dict], int]:
@@ -242,6 +279,10 @@ def run(data_dir: str | Path, cfg_path: str | Path, universe_path: str | Path, c
         fetched = store.rows()
     finally:
         store.close()
+    suspects = related_suspects(fetched, groups, cfg)
+    if suspects:
+        raise SystemExit(f"companies in different groups look related: {suspects}. Read their filings; then list "
+                         f"each pair in {cfg_path} under related_companies, as a family or as reviewed_unrelated")
     found, dropped, facts_dropped = candidates(passages, cfg, groups, concepts, fetched=fetched or None)
     found, unknown = drop_unknown_test_time(found)
     log(f"{len(found):,} candidate examples; clustering near-duplicates")
@@ -270,6 +311,7 @@ def run(data_dir: str | Path, cfg_path: str | Path, universe_path: str | Path, c
         "windows": cfg.raw["windows"],
         "latest_candidate_model_release": cfg.latest_model_release(),
         "priority": cfg.priority,
+        "related_families": cfg.related_families,
         "splits": {s: summary(by_split[s]) for s in SPLITS},
         # Not for sealed: what is in it stays unread until the end, even in aggregate.
         "label_quality": {s: label_quality(by_split[s]) for s in SPLITS if s != "sealed"},

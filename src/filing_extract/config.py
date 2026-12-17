@@ -123,6 +123,24 @@ class DatasetConfig:
     def made_this_universe(self, universe: dict) -> bool:
         return universe.get("selection_sha256") == self.selection_sha256()
 
+    @property
+    def related_families(self) -> list[list[int]]:
+        return [[int(c) for c in fam] for fam in self.raw.get("related_companies", {}).get("families", [])]
+
+    @property
+    def reviewed_unrelated(self) -> list[list[int]]:
+        return [sorted(int(c) for c in pair) for pair in self.raw.get("related_companies", {}).get("reviewed_unrelated", [])]
+
+    def scored_elsewhere(self, cik: int) -> bool:
+        """True for a company related to one in an earlier group (in the order train, dev,
+        test_entity, sealed): it files the same combined document, or succeeded it. The model has
+        seen its family's filings there, so its examples can't test a new company."""
+        order = self.raw["groups"]["order"]
+        for family in self.related_families:
+            if int(cik) in family:
+                return order.index(self.group(cik)) > min(order.index(self.group(c)) for c in family)
+        return False
+
     def latest_model_release(self) -> str:
         return max(m["released"] for m in self.raw["candidate_models"])
 
@@ -141,6 +159,9 @@ class DatasetConfig:
                             f"({self.latest_model_release()}): a candidate may have seen it in pretraining")
         if not self.exclude_from_evaluation <= self.force_train:
             problems.append("companies excluded from evaluation must be forced into train")
+        members = [c for family in self.related_families for c in family]
+        if len(members) != len(set(members)) or any(len(f) < 2 for f in self.related_families):
+            problems.append("related_companies.families: each family needs two or more companies, each in one family")
         for window, caps in self.raw.get("max_filings", {}).items():
             for group, cap in caps.items():
                 if isinstance(cap, dict) and not set(cap) <= self.forms:

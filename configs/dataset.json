@@ -104,6 +104,20 @@
     ],
     "reason": "Phase 1 pilot: their 2026 filings were inspected by hand, so none of them may be scored."
   },
+  "related_companies": {
+    "families": [
+      [
+        71508,
+        65984
+      ],
+      [
+        34088,
+        2115436
+      ]
+    ],
+    "reviewed_unrelated": [],
+    "reason": "Companies whose filings are the same document, or whose filer succeeded the other. Entergy New Orleans (train) files Entergy Corp's combined 10-K and 10-Qs (accessions 0000065984-..., documents etr-*.htm), and Entergy Corp's own filing is in the sealed window. ExxonMobil Holdings (sealed) is the CIK the SEC's ticker list now gives for XOM, filing Exxon Mobil's documents (xom-*.htm); Exxon Mobil is a Phase 1 pilot company. A family member in a later group than another is never scored. `dataset` refuses to run while it finds a pair that is in neither list."
+  },
   "candidate_models": [
     {
       "name": "Llama-3.2-1B",

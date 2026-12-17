@@ -83,6 +83,17 @@ def test_the_universe_hash_ignores_settings_the_universe_does_not_use():
     assert DatasetConfig(raw, "x").selection_sha256() != CONFIG.selection_sha256()
 
 
+def test_a_related_company_is_scored_only_in_its_familys_earliest_group():
+    # The committed families: Entergy New Orleans (train) and Entergy Corp (sealed); Exxon Mobil
+    # (a pilot, so train) and ExxonMobil Holdings (sealed).
+    assert not CONFIG.scored_elsewhere(71508) and CONFIG.scored_elsewhere(65984)
+    assert not CONFIG.scored_elsewhere(34088) and CONFIG.scored_elsewhere(2115436)
+    assert not CONFIG.scored_elsewhere(320193)  # in no family
+    raw = json.loads(json.dumps(CONFIG.raw))
+    raw["related_companies"]["families"].append([65984, 1])  # Entergy Corp in two families
+    assert any("related_companies" in p for p in DatasetConfig(raw, "x").check())
+
+
 def test_a_cap_on_a_form_that_is_not_fetched_is_a_config_problem():
     raw = json.loads(json.dumps(CONFIG.raw))
     raw["max_filings"]["history"]["dev"] = {"10-K": 1, "20-F": 2}

@@ -205,6 +205,7 @@ def render(cfg: DatasetConfig, uni: dict, con: dict, doc: dict, power: dict | No
         lines.append("")
     else:
         lines += ["Not computed yet (`filing-extract power`).", ""]
+    names = {int(c["cik"]): c.get("name") or str(c["cik"]) for c in uni["companies"]}
     lines += [
         "## Known limitations",
         "",
@@ -228,6 +229,12 @@ def render(cfg: DatasetConfig, uni: dict, con: dict, doc: dict, power: dict | No
         "operating companies and are included. Their formulaic text is handled by near-duplicate clustering.",
         "- A filing shared by co-registrants (a parent and its utility subsidiary, say) is stored once, under the "
         "company fetched first.",
+        "- Related companies in different groups (the same combined filing, or a successor) are scored only in "
+        "the earliest group: "
+        + "; ".join(" and ".join(f"{names.get(c, c)} ({c})" for c in family) for family in cfg.related_families)
+        + ". They were found by two signs in the filing index, a filer that is another universe company and a "
+        "document name only two or three companies share. A relation that leaves neither sign (two funds run by "
+        "one sponsor, say) is not caught.",
         "- One language (English), one set of accounting rules (US GAAP), and only companies listed on NYSE or "
         "Nasdaq that file 10-Ks and 10-Qs: no OTC companies, no foreign issuers filing 20-F or 40-F.",
         "",

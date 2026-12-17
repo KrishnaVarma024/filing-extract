@@ -302,7 +302,7 @@ scores with and without them.
 
 ## Fixed before training
 
-Working through the Phase 2 exercises turned up four problems, fixed together because each one
+Working through the Phase 2 exercises turned up five problems, fixed together because each one
 means a rebuild, and a rebuild is only allowed before Phase 3 trains anything:
 
 1. **"nil" refused.** All 211 `bad_value` refusals were the word "nil" under the SEC's
@@ -322,6 +322,19 @@ means a rebuild, and a rebuild is only allowed before Phase 3 trains anything:
    cap would have meant selecting the universe again from EDGAR, where listings change. It now records
    `selection_sha256`, a hash of only the settings it depends on (seed, forms, universe, groups,
    windows); the committed file was restamped after checking that those settings are unchanged.
+
+5. **Related companies across groups.** A company's group is a hash of its CIK, so two CIKs that
+   are really one business can land in different groups. The filing index shows two such pairs.
+   Entergy New Orleans (train) files Entergy Corp's combined 10-K and 10-Qs: the same documents,
+   filed by Entergy Corp (accessions 0000065984-...), and Entergy Corp's own third-quarter 10-Q is in
+   sealed. ExxonMobil Holdings (sealed) files Exxon Mobil's documents (xom-*.htm) and now holds the
+   XOM ticker; Exxon Mobil is a Phase 1 pilot company. Both sealed companies' examples would have
+   tested a "new" company the model had read. `configs/dataset.json` now lists them as families,
+   and a family member in a later group than another is never scored. `dataset` looks for unlisted
+   pairs in the index (a filer that is another universe company; a document name only two or three
+   companies share) and refuses to run until each is listed, as a family or as reviewed and
+   unrelated; `leakcheck` fails if a family spans two splits. A relation that leaves neither sign,
+   such as two funds run by one sponsor, is not caught.
 
 The manifests also gain each example's form, and `power` and the card report every evaluation split
 per form: test_time and sealed stay about 90% 10-Q by the calendar (calendar-year 10-Ks are filed in
@@ -359,4 +372,5 @@ anyone; then fetch, build, and rerun everything from `concepts`.
   committing only the result would let the column go for sealed rows.
 - A fact-level leak check (the same fact in two splits, in different words). On the non-sealed
   splits no pair of companies shares two distinct rare facts; the check belongs in `leakcheck`,
-  with sealed's side computed inside `dataset` and only counts committed.
+  with sealed's side computed inside `dataset` and only counts committed. It would also catch
+  related companies that leave no trace in the filing index.
