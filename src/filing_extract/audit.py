@@ -1,6 +1,7 @@
 """The label-noise audit: how often is the gold label, the company's own tag, actually right?
 
     uv run filing-extract audit sample     write a sample of examples for a person to check
+    uv run filing-extract audit review     go through the sample one example at a time, in the terminal
     uv run filing-extract audit score      score the filled-in sheet
 
 The labels come free from the filings, which is the point of this project, and also the risk: a
@@ -26,7 +27,11 @@ from __future__ import annotations
 import csv
 import json
 import math
+import os
 import random
+import shutil
+import sys
+import textwrap
 from collections import Counter
 from pathlib import Path
 
@@ -121,25 +126,146 @@ def score(rows: list[dict], population: dict[str, int]) -> dict:
     return out
 
 
+ERROR_HELP = {
+    "wrong_value": "the number is not the one in the passage",
+    "wrong_scale": "right digits, wrong magnitude (thousands vs millions, % vs ratio)",
+    "wrong_sign": "positive where the passage means negative, or the reverse",
+    "wrong_period": "the date or period is not the one the passage talks about",
+    "wrong_concept": "the number is real but tagged as the wrong concept",
+    "wrong_dims": "wrong member: another note, segment, class of stock...",
+    "missing_fact": "the passage states a listed concept that the target lacks",
+    "extra_fact": "the target holds a fact the passage does not state",
+    "other": "anything else (say what in the note)",
+}
+KEYS = {"c": "correct", "w": "wrong", "u": "unsure"}
+PROMPT = "[c]orrect  [w]rong  [u]nsure   [b]ack  [s]kip  [l]ist concepts  [q]uit > "
+
+
+def load(sheet: Path) -> list[dict]:
+    with sheet.open(newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def save(sheet: Path, rows: list[dict]) -> None:
+    """Write to a temporary file, then rename it over the sheet: an interrupted save can't leave half a sheet."""
+    tmp = sheet.with_name(sheet.name + ".tmp")
+    with tmp.open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=COLUMNS)
+        w.writeheader()
+        w.writerows(rows)
+    tmp.replace(sheet)
+
+
+def render(rows: list[dict], i: int, width: int = 100, color: bool = False) -> str:
+    r = rows[i]
+    done = sum(bool(x["verdict"]) for x in rows)
+    facts = [] if r["target"] == "(no listed facts)" else r["target"].split("\n")
+    head = (f"Row {i + 1} of {len(rows)}  ({done} done, {len(rows) - done} to go)  ·  {r['split']}  ·  {r['form']}"
+            f"  ·  CIK {r['cik']}  ·  filed {r['filing_date']}  ·  id {r['example_id']}")
+    passage = "\n".join(textwrap.fill(p, width) if p.strip() else "" for p in r["passage"].split("\n"))
+    if color:
+        passage = passage.replace("[[", "\x1b[1;33m[[").replace("]]", "]]\x1b[0m")
+    out = ["─" * min(width, 100), head]
+    if r["verdict"]:
+        out.append(f"current verdict: {r['verdict']}" + (f" ({r['error_type']})" if r["error_type"] else "")
+                   + (f", note: {r['note']}" if r["note"] else "") + "   (Enter keeps it)")
+    out += ["", "PASSAGE (tagged numbers in [[ ]])", passage, ""]
+    if facts:
+        out.append(f"TARGET: {len(facts)} fact{'s' if len(facts) > 1 else ''}")
+        out += [f"  {k}. {f}" for k, f in enumerate(facts, 1)]
+        out += ["", "Correct only if every fact is right (value, scale, sign, period, concept, member)",
+                "and no listed concept stated in the passage is missing."]
+    else:
+        out += ["TARGET: no listed facts",
+                "", "Correct if the passage states none of the listed concepts (l shows them)."]
+    return "\n".join(out)
+
+
+def _pick_error(ask, say) -> str | None:
+    names = list(ERROR_HELP)
+    say("\n".join(f"  {k}. {n:14} {ERROR_HELP[n]}" for k, n in enumerate(names, 1)))
+    say("  Several errors? Pick the first or worst, and name the others in the note.")
+    while True:
+        a = ask(f"error type 1-{len(names)} (Enter to go back) > ").strip()
+        if not a:
+            return None
+        if a.isdigit() and 1 <= int(a) <= len(names):
+            return names[int(a) - 1]
+        say(f"  type a number from 1 to {len(names)}")
+
+
+def review(sheet: Path, concepts: list[str], ask=None, say=print, width: int = 100, color: bool = False) -> int:
+    """Go through the sheet one example at a time, saving after every answer.
+
+    Starts at the first row without a verdict, so it picks up where the last session stopped.
+    """
+    if not sheet.exists():
+        say(f"{sheet} doesn't exist yet: run `filing-extract audit sample` first.")
+        return 2
+    ask = ask or input
+    rows = load(sheet)
+    i = next((k for k, r in enumerate(rows) if not r["verdict"]), len(rows))
+    if concepts and i < len(rows):
+        say("The listed concepts (l shows them again):\n" + "\n".join(f"  {c}" for c in concepts))
+    try:
+        while i < len(rows):
+            r = rows[i]
+            say(render(rows, i, width, color))
+            a = ask(PROMPT).strip().lower()
+            if a == "q":
+                break
+            if a == "b":
+                i = max(0, i - 1)
+                continue
+            if a == "s" or (a == "" and r["verdict"]):
+                i += 1
+                continue
+            if a == "l":
+                say("The listed concepts:\n" + "\n".join(f"  {c}" for c in concepts))
+                continue
+            if a not in KEYS:
+                say("  c, w, u to judge; b, s to move; l for the concept list; q to stop (your answers are saved)")
+                continue
+            verdict, error = KEYS[a], ""
+            if verdict == "wrong":
+                error = _pick_error(ask, say)
+                if error is None:
+                    continue
+            note = ask("note (Enter for none) > ").strip() if verdict != "correct" else ""
+            r.update(verdict=verdict, error_type=error, note=note)
+            save(sheet, rows)
+            i += 1
+    except (EOFError, KeyboardInterrupt):
+        say("")
+    left = sum(not r["verdict"] for r in rows)
+    if left:
+        say(f"Saved. {len(rows) - left} of {len(rows)} have a verdict; `filing-extract audit review` carries on from "
+            f"the first of the {left} left.")
+    else:
+        say(f"All {len(rows)} have a verdict. Next: `filing-extract audit score`.")
+    return 0
+
+
 def main(args) -> int:
     sheet = Path(args.sheet)
     meta_path = sheet.with_suffix(".population.json")
+    if args.action == "review":
+        concepts = [c["concept"] for c in json.loads(Path(args.concepts).read_text())["concepts"]]
+        width = min(shutil.get_terminal_size((100, 24)).columns, 100)
+        color = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+        return review(sheet, concepts, width=width, color=color)
     if args.action == "sample":
         if sheet.exists():
             print(f"{sheet} exists; checking is work, so it is never overwritten. Move it aside first.")
             return 2
         rows, population = sample(args.data_dir, args.n, args.seed)
         sheet.parent.mkdir(parents=True, exist_ok=True)
-        with sheet.open("w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=COLUMNS)
-            w.writeheader()
-            w.writerows(rows)
+        save(sheet, rows)
         meta_path.write_text(json.dumps({"seed": args.seed, "n": args.n, "population": population}, indent=1) + "\n")
         print(f"{len(rows)} examples to check -> {sheet}; verdicts: {', '.join(VERDICTS)}; "
               f"error types: {', '.join(ERRORS)}")
         return 0
-    with sheet.open(newline="") as f:
-        rows = list(csv.DictReader(f))
+    rows = load(sheet)
     result = score(rows, json.loads(meta_path.read_text())["population"])
     Path(args.out).write_text(json.dumps(result, indent=1) + "\n")
     for name, s in result["strata"].items():
