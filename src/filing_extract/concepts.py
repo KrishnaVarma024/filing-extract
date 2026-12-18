@@ -90,8 +90,8 @@ def main(args) -> int:
 
     cfg = DatasetConfig.load(args.config)
     uni = universe.load(args.universe)
-    if uni["config_sha256"] != cfg.sha256:
-        print(f"{args.universe} was made with a different config")
+    if not cfg.made_this_universe(uni):
+        print(f"{args.universe} was made with different selection settings in {args.config}")
         return 2
     groups = {int(c["cik"]): c["group"] for c in uni["companies"]}
     passages = read_table(Path(args.data_dir) / "processed" / "passages").to_pylist()

@@ -90,7 +90,7 @@ def run(
             raise WrongCompany(f"CIK {cik} is {listing.company!r} (tickers {listing.tickers}), not {expected}")
         name, filings = listing.company, listing.filings
         if mine:
-            keep = keep_filings(cik, [(f["filing_date"], f["accession"]) for f in filings]) if keep_filings else {
+            keep = keep_filings(cik, [(f["filing_date"], f["accession"], f["form"]) for f in filings]) if keep_filings else {
                 f["accession"] for f in filings if any(a <= f["filing_date"] <= b for a, b in mine)}
             if len(keep) < len(filings):
                 listing.skipped["outside_windows_or_cap"] += len(filings) - len(keep)
@@ -141,8 +141,8 @@ def load_universe(path: str | Path, config: str | Path) -> dict:
 
     cfg = DatasetConfig.load(config)
     uni = json.loads(Path(path).read_text())
-    if uni.get("config_sha256") != cfg.sha256:
-        raise SystemExit(f"{path} was made with a different {config}: rerun `filing-extract universe`")
+    if not cfg.made_this_universe(uni):
+        raise SystemExit(f"{path} was made with different selection settings in {config}: rerun `filing-extract universe`")
     companies = uni["companies"]
     return {
         "ciks": [int(c["cik"]) for c in companies],

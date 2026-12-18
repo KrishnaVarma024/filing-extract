@@ -276,7 +276,7 @@ def test_a_company_with_windows_gets_only_the_filings_its_group_uses(tmp_path):
     # Documents 0..5 are filed 2026-01-15 .. 2026-06-15; the window keeps March to May, capped at 2.
     requests = []
     store = Store(tmp_path / "raw")
-    keep = lambda cik, filings: {acc for d, acc in sorted(filings, reverse=True) if "2026-03-01" <= d <= "2026-05-31"}  # noqa: E731
+    keep = lambda cik, filings: {acc for d, acc, _ in sorted(filings, reverse=True) if "2026-03-01" <= d <= "2026-05-31"}  # noqa: E731
     try:
         rep = fetch.run(fake_client(requests), store, [1], {"10-Q"}, "2026-01-01", "2026-12-31", log=lambda m: None,
                         windows={1: [("2026-03-01", "2026-05-31")]},

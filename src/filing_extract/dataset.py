@@ -7,8 +7,9 @@ configs/concepts.json. Outputs:
 
     data/processed/dataset/<split>.parquet   train, dev, test_entity, test_time   (not in git)
     data/processed/sealed/sealed.parquet     the sealed split, read only by sealed.open  (not in git)
-    data/manifests/examples.parquet          one row per example: id, split, company, filing, date,
-                                             content hash, SimHash. No text, no answers.   (in git)
+    data/manifests/examples.parquet          one row per example: id, split, company, filing, form,
+                                             date, content hash, SimHash, number of target facts.
+                                             No text, no answers.   (in git)
     data/manifests/splits.json               per split: counts, companies, dates, a SHA-256 over
                                              its sorted ids and content hashes; what was dropped (in git)
     data/manifests/sealed.sha256             the sealed split's hash, alone, so a swap is a diff (in git)
@@ -17,7 +18,9 @@ How a passage reaches a split, in order:
 
     1. Its company is in the universe, and its filing is one its group uses (window and cap).
     2. A company inspected by hand in Phase 1 may train but is never scored: its evaluation
-       passages are dropped.
+       passages are dropped. So are those of a company related to one in an earlier group (the
+       config's related_companies: the same combined filing, or a successor). Before anything,
+       `related_suspects` looks for unlisted relations in the store's index and stops the build.
     3. examples.make turns it into an example, or drops it with a reason.
     3b. test_time measures known companies' later filings, so a training-group company with nothing
        in train (one that first filed in 2026, say) can't be in it: its test_time passages are
@@ -35,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -47,7 +51,8 @@ from .config import EVAL_SPLITS, DatasetConfig
 
 SPLITS = ("train", "dev", "test_entity", "test_time", "sealed")
 PASSAGE_LEVEL = {"too_long", "label_mismatch", "conflicting_values"}
-MANIFEST_COLUMNS = ("example_id", "split", "cik", "accession", "filing_date", "content_sha", "simhash", "n_target")
+MANIFEST_COLUMNS = ("example_id", "split", "cik", "accession", "form", "filing_date", "content_sha", "simhash",
+                    "n_target")
 
 
 def split_hash(rows: list[dict]) -> str:
@@ -69,7 +74,7 @@ def candidates(passages: list[dict], cfg: DatasetConfig, groups: dict[int, str],
     """
     filings: dict[int, set[tuple[str, str]]] = defaultdict(set)
     for r in fetched if fetched is not None else passages:
-        filings[int(r["cik"])].add((r["filing_date"], r["accession"]))
+        filings[int(r["cik"])].add((r["filing_date"], r["accession"], r["form"]))
     keep = {cik: cfg.keep_filings(cik, sorted(f)) for cik, f in filings.items() if cik in groups}
     out, dropped, facts_dropped = [], Counter(), Counter()
     for r in passages:
@@ -84,6 +89,9 @@ def candidates(passages: list[dict], cfg: DatasetConfig, groups: dict[int, str],
         if split in EVAL_SPLITS and cik in cfg.exclude_from_evaluation:
             dropped["inspected_in_phase1"] += 1
             continue
+        if split != "train" and cfg.scored_elsewhere(cik):
+            dropped["related_to_a_company_in_an_earlier_group"] += 1
+            continue
         example, counts = ex.make(r, concepts, max_chars)
         for k, v in counts.items():
             (dropped if k in PASSAGE_LEVEL else facts_dropped)[k] += v
@@ -92,6 +100,37 @@ def candidates(passages: list[dict], cfg: DatasetConfig, groups: dict[int, str],
             out.append(example)
     out.sort(key=lambda e: e["example_id"])
     return out, dropped, facts_dropped
+
+
+def related_suspects(fetched: list[dict], groups: dict[int, str], cfg: DatasetConfig) -> list[list[int]]:
+    """Pairs of companies in different groups whose filings say they are related, not yet listed
+    in the config (as a family, or as reviewed and unrelated). Two signs, both from the store's index:
+
+    - one company's filing was filed by the other: the accession number starts with the filer's
+      CIK (0000065984-25-000012 is Entergy Corp's combined 10-K, filed for Entergy New Orleans too);
+    - their documents share a name stem that at most three companies use (xom-20260930.htm: Exxon
+      Mobil, and the holding company that succeeded it in 2026). Filing agents' templates (tmb-)
+      are shared by many companies and don't count.
+    """
+    pairs: set[tuple[int, int]] = set()
+    stems: dict[str, set[int]] = defaultdict(set)
+    for r in fetched:
+        cik = int(r["cik"])
+        filer = int(r["accession"][:10])
+        if filer != cik and filer in groups:
+            pairs.add((min(cik, filer), max(cik, filer)))
+        m = re.match(r"([a-z][a-z0-9]*)-\d{8}", r.get("primary_document") or "")
+        if m:
+            stems[m.group(1)].add(cik)
+    for ciks in stems.values():
+        if 2 <= len(ciks) <= 3:
+            ordered = sorted(ciks)
+            pairs.update((a, b) for i, a in enumerate(ordered) for b in ordered[i + 1:])
+    known = {tuple(sorted(p)) for p in cfg.reviewed_unrelated}
+    for family in cfg.related_families:
+        known.update((a, b) for a in family for b in family if a < b)
+    return [list(p) for p in sorted(pairs)
+            if p not in known and p[0] in groups and p[1] in groups and groups[p[0]] != groups[p[1]]]
 
 
 def drop_unknown_test_time(examples: list[dict]) -> tuple[list[dict], int]:
@@ -185,6 +224,7 @@ def summary(rows: list[dict]) -> dict:
         "target_facts": sum(r["n_target"] for r in rows),
         "companies": len({r["cik"] for r in rows}),
         "filings": len({r["accession"] for r in rows}),
+        "examples_by_form": dict(sorted(Counter(r["form"] for r in rows).items())),
         "first_filed": min((r["filing_date"] for r in rows), default=None),
         "last_filed": max((r["filing_date"] for r in rows), default=None),
         "template_seen_in_train": sum(bool(r.get("template_seen_in_train")) for r in rows),
@@ -218,9 +258,11 @@ def run(data_dir: str | Path, cfg_path: str | Path, universe_path: str | Path, c
     cfg = DatasetConfig.load(cfg_path)
     uni = json.loads(Path(universe_path).read_text())
     con = json.loads(Path(concepts_path).read_text())
-    for name, doc in (("universe", uni), ("concepts", con)):
-        if doc["config_sha256"] != cfg.sha256:
-            raise SystemExit(f"the {name} file was made with a different {cfg_path}: regenerate it first")
+    if not cfg.made_this_universe(uni):
+        raise SystemExit(f"{universe_path} was made with different selection settings in {cfg_path}: "
+                         "rerun `filing-extract universe`")
+    if con["config_sha256"] != cfg.sha256:
+        raise SystemExit(f"{concepts_path} was made with a different {cfg_path}: run `filing-extract concepts` again")
     if con.get("universe_sha256") != file_sha256(universe_path):
         raise SystemExit(f"{concepts_path} was chosen from a different {universe_path}: run `filing-extract concepts` "
                          "again, so the concept list comes from this universe's training companies")
@@ -237,6 +279,10 @@ def run(data_dir: str | Path, cfg_path: str | Path, universe_path: str | Path, c
         fetched = store.rows()
     finally:
         store.close()
+    suspects = related_suspects(fetched, groups, cfg)
+    if suspects:
+        raise SystemExit(f"companies in different groups look related: {suspects}. Read their filings; then list "
+                         f"each pair in {cfg_path} under related_companies, as a family or as reviewed_unrelated")
     found, dropped, facts_dropped = candidates(passages, cfg, groups, concepts, fetched=fetched or None)
     found, unknown = drop_unknown_test_time(found)
     log(f"{len(found):,} candidate examples; clustering near-duplicates")
@@ -265,6 +311,7 @@ def run(data_dir: str | Path, cfg_path: str | Path, universe_path: str | Path, c
         "windows": cfg.raw["windows"],
         "latest_candidate_model_release": cfg.latest_model_release(),
         "priority": cfg.priority,
+        "related_families": cfg.related_families,
         "splits": {s: summary(by_split[s]) for s in SPLITS},
         # Not for sealed: what is in it stays unread until the end, even in aggregate.
         "label_quality": {s: label_quality(by_split[s]) for s in SPLITS if s != "sealed"},

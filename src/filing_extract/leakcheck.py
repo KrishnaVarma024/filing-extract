@@ -73,6 +73,9 @@ def check(manifests: str | Path = "data/manifests", config: str | Path = "config
     off = {r["cik"] for r in rows if groups.get(r["cik"]) != FAMILIES.get(r["split"])}
     if off:
         problems.append(f"rules: companies whose universe group disagrees with their split: {_sample(off)}")
+    forms = {r.get("form") for r in rows}
+    if not forms <= cfg.forms:
+        problems.append(f"rules: forms the config doesn't fetch (or no form column): {sorted(map(str, forms - cfg.forms))}")
 
     # companies
     by_family: dict[str, set[int]] = defaultdict(set)
@@ -84,6 +87,11 @@ def check(manifests: str | Path = "data/manifests", config: str | Path = "config
             shared = by_family[a] & by_family[b]
             if shared:
                 problems.append(f"companies: {len(shared)} companies in both {a} and {b}: {_sample(shared)}")
+    family_of = {r["cik"]: FAMILIES.get(r["split"], r["split"]) for r in rows}
+    for related in cfg.related_families:
+        seen = sorted({family_of[c] for c in related if c in family_of})
+        if len(seen) > 1:
+            problems.append(f"companies: related companies {related} appear in {', '.join(seen)}")
 
     unknown = ({r["cik"] for r in rows if r["split"] == "test_time"}
                - {r["cik"] for r in rows if r["split"] == "train"})

@@ -102,6 +102,7 @@ source = { editable = "." }
 dependencies = [
     { name = "httpx" },
     { name = "lxml" },
+    { name = "numpy" },
     { name = "pyarrow" },
 ]
 
@@ -120,6 +121,7 @@ requires-dist = [
     { name = "arelle-release", marker = "extra == 'crosscheck'", specifier = ">=2.30" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "lxml", specifier = ">=5.3" },
+    { name = "numpy", specifier = ">=2.0" },
     { name = "pyarrow", specifier = ">=17" },
 ]
 provides-extras = ["crosscheck"]

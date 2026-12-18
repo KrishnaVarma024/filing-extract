@@ -2,6 +2,7 @@
 
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -107,13 +108,70 @@ def test_every_tag_is_a_fact_or_a_named_refusal(doc):
     assert refused == {"F15", "F16", "F17", "F18", "F24", "F25"}
 
 
-def test_duplicates_consistent_after_rounding_and_inconsistent(doc):
+def test_duplicates_consistent_and_inconsistent(doc):
     d = doc.duplicates()
-    # F1 (94.0 billion, decimals -8) and F19 (94,012 million, decimals -6) agree at -8. The two
-    # contexts have different ids but the same content, which is what makes them the same fact.
+    # F1 (94.0 billion, decimals -8) and F19 (94,012 million, decimals -6) stand for overlapping
+    # ranges. The two contexts have different ids but the same content, which makes them one fact.
+    # F20a and F20b (1,000 and 1,100 million, both -6) can't both be right.
     assert d["groups"] == 2
     assert d["inconsistent_groups"] == 1
     assert d["inconsistent_samples"][0]["concept"] == "us-gaap:NetIncomeLoss"
+
+
+def _facts(*pairs):
+    return [SimpleNamespace(value=Decimal(v), decimals=d) for v, d in pairs]
+
+
+@pytest.mark.parametrize(
+    "pairs, consistent",
+    [
+        # From the first full build. Cencora: a value exactly halfway, which round-half-even sends the
+        # other way (4,296.5 hundred-thousands -> 4,296); the ranges still touch at 429,650,000.
+        ((("429650000", "-3"), ("429700000", "-5")), True),
+        # Aemetis: 2,346,000 reported as 2,350,000 and as 2,300,000. Re-rounding 2,350,000 to -5
+        # gives 2,400,000; the ranges [2,345,000, 2,355,000] and [2,250,000, 2,350,000] overlap.
+        ((("2350000", "-4"), ("2300000", "-5")), True),
+        ((("368500", "INF"), ("369000", "-3")), True),  # an exact value inside the rounded one's range
+        ((("0", "-3"), ("1000", "-3")), False),  # same accuracy, different values: ranges touch, still wrong
+        # MSC Income Fund: two holdings under one copied identifier.
+        ((("6384000", "-3"), ("3905000", "-3")), False),
+        ((("94000000000", "-8"), ("95000000000", "-6")), False),  # far outside the rounded range
+    ],
+)
+def test_consistent_duplicates_follow_the_interval_rule(pairs, consistent):
+    assert ixbrl._consistent(_facts(*pairs)) is consistent
+
+
+NIL_IN_PROSE = """<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+      xmlns:ixt-sec="http://www.sec.gov/inlineXBRL/transformation/2015-08-31"
+      xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:iso4217="http://www.xbrl.org/2003/iso4217"
+      xmlns:us-gaap="http://fasb.org/us-gaap/2025"><body>
+<div style="display:none"><ix:header><ix:resources>
+  <xbrli:context id="q3"><xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">1</xbrli:identifier>
+  </xbrli:entity><xbrli:period><xbrli:startDate>2025-07-01</xbrli:startDate><xbrli:endDate>2025-09-30</xbrli:endDate>
+  </xbrli:period></xbrli:context>
+  <xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
+</ix:resources></ix:header></div>
+<p>Depreciation expense was <ix:nonFraction name="us-gaap:Depreciation" contextRef="q3" unitRef="usd"
+   decimals="INF" scale="0" format="ixt-sec:numwordsen" id="dep">nil</ix:nonFraction> for the three months
+   ended September 30, 2025.</p>
+</body></html>"""
+
+
+def test_nil_in_words_is_a_zero_fact_not_a_refusal(tmp_path):
+    # From the first full build: 211 tags read "nil", which the SEC's numwordsen accepts. Refusing
+    # them dropped a dev example's target fact (Depreciation = 0) without a trace in the passage.
+    from filing_extract.passages import passages
+
+    path = tmp_path / "nil.htm"
+    path.write_text(NIL_IN_PROSE)
+    doc = ixbrl.parse(path)
+    assert dict(doc.errors) == {}
+    (fact,) = doc.facts
+    assert fact.value == 0
+    location, _ = passages(doc.root, doc.facts, "acc-nil")
+    assert location[fact.index] == "text"
 
 
 def test_document_information(doc):

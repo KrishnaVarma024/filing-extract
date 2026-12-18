@@ -9,12 +9,13 @@ sized to detect a stated difference; the sealed hash is committed.
 
 | Condition | Status |
 | --- | --- |
-| Leak checks in CI on the real manifests | Met: `tests/test_manifests.py` and the `leakcheck` step run on `data/manifests/` (107,030 examples, no leaks). |
-| Test splits sized for a stated difference | Met: test_entity detects 1.83 points of exact match and test_time 1.36, against a 2-point target at 80% power. CI fails a change that breaks this. |
-| Sealed hash committed | Met: `data/manifests/sealed.sha256` (`a3835f27...`). |
+| Leak checks in CI on the real manifests | Met: `tests/test_manifests.py` and the `leakcheck` step run on `data/manifests/` (128,370 examples, no leaks). |
+| Test splits sized for a stated difference | Met: test_entity detects 1.71 points of exact match and test_time 1.36, against a 2-point target at 80% power. CI fails a change that breaks this. |
+| Sealed hash committed | Met: `data/manifests/sealed.sha256` (`1b2e3d14...`). |
 
-The full build ran on the Mac, because EDGAR refuses requests from cloud machines. Results and what
-the build found are under "The first full build" below.
+The full build ran on the Mac, because EDGAR refuses requests from cloud machines. What the
+first build found is under "The first full build"; the committed manifests are from "The
+rebuild", after the fixes in "Fixed before training".
 
 ## The pipeline
 
@@ -60,8 +61,8 @@ quietly shapes later choices.
 | Group | Share of sampled companies | Filings per company | What it is for |
 | --- | ---: | --- | --- |
 | train | 30% | newest 4 in history, every one in test_time | training, and the test_time split |
-| dev | 10% | newest 2 in history | choosing models and settings |
-| test_entity | 30% | newest 2 in history | new companies |
+| dev | 10% | newest 10-K and newest two 10-Qs in history | choosing models and settings |
+| test_entity | 30% | newest 10-K and newest two 10-Qs in history | new companies |
 | sealed | 30% | every one in the sealed window | new companies and new dates, opened once |
 
 A company's group is `sha256(seed | "group" | CIK)` mapped onto these shares: a function of the CIK
@@ -71,6 +72,13 @@ The shares look odd (as many test companies as training ones) until you see the 
 detecting a difference on new companies is limited by how many companies there are, not by how many
 passages each contributes. So held-out groups get many companies with few filings each, and the cap
 on filings keeps the download small.
+
+The held-out cap counts forms, not just filings. The first build used "newest 2", and for a
+calendar-year company the newest two history filings are its second- and third-quarter 10-Qs: dev and
+test_entity came out 10% 10-K, against 46% in train. A 10-K yields about 2.6 times as many passages
+as a 10-Q, and some listed concepts live only in 10-Ks (the public float is printed only on a 10-K
+cover), so the held-out score was mostly a 10-Q score. train's "newest 4" already holds one 10-K and
+three 10-Qs for most companies.
 
 ### Which dates
 
@@ -82,7 +90,8 @@ on filings keeps the download small.
 | sealed | 2026-10-01 to 2026-12-11 | sealed companies |
 
 test_time must start after every candidate base model was released, so no candidate can have read
-those filings in pretraining. The candidates are frozen now, before Phase 3's bake-off:
+those filings in pretraining. Their sentences are another matter: companies repeat last quarter's
+wording, and their earlier filings were public before every candidate's training cutoff. The candidates are frozen now, before Phase 3's bake-off:
 
 | Candidate | Released |
 | --- | --- |
@@ -147,7 +156,9 @@ compares two strings. Values are exact decimals as text, never floats.
   so dropping them would make most targets ambiguous (two "revenues" for two segments).
   Many members are company-specific; Phase 3 scores dims as a field of its own.
 - **Left out, and counted:** a listed fact whose magnitude word contradicts its tag
-  (`label_mismatch`: the gold answer is wrong), two values for the same fact (`conflicting_values`),
+  (`label_mismatch`: the gold answer is wrong), two values for the same fact (`conflicting_values`,
+compared exactly: stricter than the duplicate rule in the build report, on purpose, since a target
+holds one value per fact),
   passages over 4,000 characters. Dropped from a target, also counted: nil facts and second tags of
   the same fact.
 
@@ -162,8 +173,10 @@ A pair at similarity s becomes a candidate with probability 1 - (1 - s^8)^16:
 
 SimHash (64 bits over 3-word shingles, at most 3 bits apart) is a second detector, built on a
 different idea (bit votes, not set overlap). Both detectors' links are joined into clusters with
-union-find. Shingles keep the numbers, so "the same sentence with this quarter's figures" is **not**
-a near-duplicate: that is what deployment looks like. Instead, `template_seen_in_train` marks
+union-find. Shingles keep the numbers, so "the same sentence with this quarter's figures" is usually
+**not** a near-duplicate: that is what deployment looks like. Usually, because one changed number
+alters only the five shingles that contain it: a 90-word passage with one new figure is still at
+about 0.88, above the threshold. Instead, `template_seen_in_train` marks
 evaluation passages whose numbers-masked wording matches a training passage, so Phase 3 can report
 scores with and without them.
 
@@ -182,9 +195,9 @@ sizes and hash are read.
 
 ### What is in git
 
-`data/manifests/examples.parquet`: per example its id, split, CIK, accession, filing date, a
+`data/manifests/examples.parquet`: per example its id, split, CIK, accession, filing date, form, a
 128-bit content hash and its SimHash. No text, no answers. Enough for CI to recheck every rule
-without the filings, and small (about 45 bytes an example). `splits.json` holds per-split counts,
+without the filings, and small (about 42 bytes an example). `splits.json` holds per-split counts,
 dates and a SHA-256 over sorted ids and content hashes, plus every drop by reason.
 
 ### The leak checks
@@ -252,7 +265,8 @@ have scored the model on those.
 ## The first full build
 
 1,010 companies, 2,936 filings, 3,871,219 numeric tags (217 refused with a named reason), 136,850
-prose passages. From `filing-extract dataset` and `power`:
+prose passages. From `filing-extract dataset` and `power` (superseded by "The rebuild" below; kept
+here because the findings refer to these numbers):
 
 | Split | Companies | Filings | Examples | With facts | Detects (points) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -281,10 +295,86 @@ It took three runs, and they found four things the synthetic tests had not:
    universe was briefly reused for the 1,010-company one; `dataset` now refuses that.
 
 The biggest drop is `near_duplicate:train->test_time` (8,898): passages training companies repeat
-word for word, numbers included, in their 2026 filings (par value, authorised shares, debt terms).
-Kept in train, test_time would partly test memory. Separately, 5,998 of test_time's 21,799 passages
+in their 2026 filings. Rebuilding the clusters for 15 training companies (566 dropped copies) shows
+what they are: 80% carry no listed fact at all, 17% carry exactly the facts their test_time copy
+holds (mostly debt terms and segment counts; par values rarely), and 3% the same concepts with
+new numbers. Kept in train, that 17% would put test answers in the training set. Separately, 5,998 of test_time's 21,799 passages
 share a training passage's wording with new numbers (`template_seen_in_train`); Phase 3 reports
 scores with and without them.
+
+## Fixed before training
+
+Working through the Phase 2 exercises turned up five problems, fixed together because each one
+means a rebuild, and a rebuild is only allowed before Phase 3 trains anything:
+
+1. **"nil" refused.** All 211 `bad_value` refusals were the word "nil" under the SEC's
+   `numwordsen`, which the SEC's own implementation (Arelle's EDGAR plugin) reads as zero. Phase 1's
+   crosscheck couldn't catch it: plain Arelle skips the SEC's transforms. One dev example had lost
+   its target fact ("Depreciation expense was nil..."), and two tags sat in a sealed filing. The six
+   `unsupported_format` refusals stay refused: they are typed-wrong US numbers under Indian-grouping
+   formats, and reading them would give values off by 10 and 1,000 times.
+2. **The duplicate rule.** The build report called duplicates consistent when they agreed after
+   rounding to the less precise one's decimals. 89 of its 117 alarms were false: a rounded number
+   can't be rounded again (2,350,000 at -4 and 2,300,000 at -5 both come from, say, 2,346,000). Now
+   it follows XBRL International's note on duplicate facts: the ranges the values stand for overlap,
+   and values with the same decimals are equal. The 28 left are real, all in three business
+   development companies' schedules of investments. Targets keep the exact comparison.
+3. **The held-out filing cap**, now per form (see "Which group").
+4. **The universe's hash.** `configs/universe.json` recorded the whole config's hash, so changing a
+   cap would have meant selecting the universe again from EDGAR, where listings change. It now records
+   `selection_sha256`, a hash of only the settings it depends on (seed, forms, universe, groups,
+   windows); the committed file was restamped after checking that those settings are unchanged.
+
+5. **Related companies across groups.** A company's group is a hash of its CIK, so two CIKs that
+   are really one business can land in different groups. The filing index shows two such pairs.
+   Entergy New Orleans (train) files Entergy Corp's combined 10-K and 10-Qs: the same documents,
+   filed by Entergy Corp (accessions 0000065984-...), and Entergy Corp's own third-quarter 10-Q is in
+   sealed. ExxonMobil Holdings (sealed) files Exxon Mobil's documents (xom-*.htm) and now holds the
+   XOM ticker; Exxon Mobil is a Phase 1 pilot company. Both sealed companies' examples would have
+   tested a "new" company the model had read. `configs/dataset.json` now lists them as families,
+   and a family member in a later group than another is never scored. `dataset` looks for unlisted
+   pairs in the index (a filer that is another universe company; a document name only two or three
+   companies share) and refuses to run until each is listed, as a family or as reviewed and
+   unrelated; `leakcheck` fails if a family spans two splits. A relation that leaves neither sign,
+   such as two funds run by one sponsor, is not caught.
+
+The manifests also gain each example's form, and `power` and the card report every evaluation split
+per form: test_time and sealed stay about 90% 10-Q by the calendar (calendar-year 10-Ks are filed in
+February and March, in the gap), so their 10-K scores describe companies with other fiscal years.
+
+## The rebuild
+
+After the five fixes, from `build`, `dataset`, `leakcheck` and `power` on the Mac: 3,310 filings
+(735 10-K, 2,575 10-Q; 2,936 before, because dev and test_entity now take a 10-K each), 4,454,449
+numeric tags, 161,488 prose passages, 128,370 examples, no leaks. The concept list didn't change.
+
+| Split | Companies | Filings | Examples | From 10-Ks | With facts | Detects (points) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| train | 310 | 1,210 | 44,107 | 46% | 8,421 | |
+| dev | 105 | 308 | 12,929 | 53% | 2,689 | 2.75 |
+| test_entity | 285 | 834 | 35,740 | 52% | 7,238 | 1.71 |
+| test_time | 298 | 595 | 21,821 | 10% | 4,578 | 1.36 |
+| sealed | 294 | 296 | 13,773 | 9% | 2,779 | 1.89 |
+
+What changed, and why:
+
+- **The parser fixes worked.** Refusals fell from 217 to 6, all `unsupported_format`. Inconsistent
+  duplicate groups fell from 117 to 28, the business development companies' collisions.
+- **dev and test_entity are half 10-K now** (53% and 52%, against train's 46%), and have 84% and 77%
+  more examples (dev 7,013 to 12,929; test_entity 20,216 to 35,740).
+- **More examples bought little power.** test_entity went from 1.83 points to 1.71 with 77% more
+  examples, because it still has 285 companies. The new passages come from the same companies, so
+  the design effect rose from 5.78 to 8.89 and the effective sample only from about 3,500 to 4,000,
+  under the ceiling of 285 / 0.05 = 5,700 described in "Power". Only more companies move it far.
+- **Per-form scores on new companies now have power.** test_entity's 10-K and 10-Q lines detect 1.80
+  and 1.85 points, both under the 2-point target. test_time's and sealed's 10-K lines don't: 5.02
+  points from 36 filings and 7.10 from 15 companies, so a 10-K comparison there shows only a
+  difference of five to seven points.
+- **Two sealed companies left.** The related-company rule dropped 115 examples, all from Entergy
+  Corp and ExxonMobil Holdings, the two later-group family members; sealed has 294 companies, from
+  296. Its hash changed with its contents (`a3835f27...` to `1b2e3d14...`). Nothing had opened it:
+  `reports/sealed-access.jsonl` doesn't exist yet.
+- The biggest drop is still `near_duplicate:train->test_time` (8,895, from 8,898).
 
 ## Running it (on the Mac)
 
@@ -304,7 +394,7 @@ uv run filing-extract card
 ```
 
 Measured on the first fetch: 1,937 filings, 5.1 GB, 20 minutes at 8 requests a second; the full
-universe is 2,936 filings. If
+universe is 3,310 filings since the per-form caps (2,936 before). If
 `power` reports a missed target, `universe --size N` with a larger N extends the list without moving
 anyone; then fetch, build, and rerun everything from `concepts`.
 
@@ -313,3 +403,10 @@ anyone; then fetch, build, and rerun everything from `concepts`.
 - The hand audit: 150 examples from train and dev, checked by a person (`audit sample`, then
   `audit score`), in a follow-up pull request. Until then the card reports automatic checks only.
 - Phase 3 replaces the power analysis' planning values with measured ones.
+- The manifest's `n_target` column tells, for every sealed example, how many facts it holds. The
+  power analysis needs it to count positives; computing sealed's power inside `dataset` and
+  committing only the result would let the column go for sealed rows.
+- A fact-level leak check (the same fact in two splits, in different words). On the non-sealed
+  splits no pair of companies shares two distinct rare facts; the check belongs in `leakcheck`,
+  with sealed's side computed inside `dataset` and only counts committed. It would also catch
+  related companies that leave no trace in the filing index.

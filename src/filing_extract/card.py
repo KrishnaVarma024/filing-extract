@@ -37,6 +37,14 @@ def example_fact(con: dict) -> str:
                        "period": {"instant": "2025-12-31"}, "dims": []}, separators=(",", ":"))
 
 
+def company_label(c: dict) -> str:
+    """'ENTERGY CORP /DE/ (65984)'. A forced pilot company can have no listing name: Exxon Mobil's
+    ticker now belongs to its successor's CIK, so the SEC's list gives its own CIK no name."""
+    if c.get("name"):
+        return f"{c['name']} ({c['cik']})"
+    return f"CIK {c['cik']}" + (" (a Phase 1 pilot company)" if c.get("forced") else "")
+
+
 def _json(path: Path) -> dict | None:
     return json.loads(path.read_text()) if path.exists() else None
 
@@ -68,11 +76,14 @@ def render(cfg: DatasetConfig, uni: dict, con: dict, doc: dict, power: dict | No
         "",
         "## Splits",
         "",
-        "| Split | Companies | Filings | Examples | With facts | Target facts | Filed | Template seen in train |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |",
+        "| Split | Companies | Filings | Examples | From 10-Ks | With facts | Target facts | Filed "
+        "| Template seen in train |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |",
     ]
     for name, d in s.items():
-        lines.append(f"| {name} | {d['companies']:,} | {d['filings']:,} | {d['examples']:,} | {d['positives']:,} | "
+        tenk = d.get("examples_by_form", {}).get("10-K", 0)
+        lines.append(f"| {name} | {d['companies']:,} | {d['filings']:,} | {d['examples']:,} | "
+                     f"{tenk:,} ({tenk / max(d['examples'], 1):.0%}) | {d['positives']:,} | "
                      f"{d['target_facts']:,} | {d['first_filed']} .. {d['last_filed']} | "
                      f"{d['template_seen_in_train']:,} |")
     lines += [
@@ -85,8 +96,10 @@ def render(cfg: DatasetConfig, uni: dict, con: dict, doc: dict, power: dict | No
         "Its filings predate the base models' release, so pretraining may have seen them; it isolates what "
         "fine-tuning learned about companies, not contamination.",
         f"- **test_time**: training companies' later filings, {w['test_time'][0]} to {w['test_time'][1]}, all "
-        f"after the last candidate base model's release ({doc['latest_candidate_model_release']}). Measures "
-        "generalisation to the future of known companies, on text no candidate model can have seen.",
+        f"filed after the last candidate base model's release ({doc['latest_candidate_model_release']}). Measures "
+        "generalisation to the future of known companies. The filings are new to every candidate; many of "
+        "their sentences are not, because companies repeat last quarter's wording, and their earlier filings "
+        "were public before every candidate's training cutoff.",
         f"- **sealed**: companies never trained on, filed {w['sealed'][0]} to {w['sealed'][1]}. Both shifts at "
         "once. Its hash is committed; it is opened once, at the end, and every opening is logged.",
         "",
@@ -193,9 +206,14 @@ def render(cfg: DatasetConfig, uni: dict, con: dict, doc: dict, power: dict | No
                       if "meets_target" in a else "reported")
             lines.append(f"| {name} | {a['examples']:,} | {a['clusters']:,} | {a['design_effect']:.2f} | "
                          f"{a['mde_points']:.2f} | {target} |")
+            for form in (k for k in r if k not in ("all", "positives")):
+                f = r[form]
+                lines.append(f"| {name}, {form} | {f['examples']:,} | {f['clusters']:,} | "
+                             f"{f['design_effect']:.2f} | {f['mde_points']:.2f} | reported |")
         lines.append("")
     else:
         lines += ["Not computed yet (`filing-extract power`).", ""]
+    labels = {int(c["cik"]): company_label(c) for c in uni["companies"]}
     lines += [
         "## Known limitations",
         "",
@@ -207,6 +225,11 @@ def render(cfg: DatasetConfig, uni: dict, con: dict, doc: dict, power: dict | No
         f"- {dims_share:.0%} of listed facts (outside sealed) carry a breakdown (dims), often with "
         "company-specific members a model can't know for a new company. Phase 3 scores dims as a separate field.",
         "- test_entity predates the base models' release; test_time and sealed don't.",
+        "- Forms. dev and test_entity keep each company's newest 10-K and newest two 10-Qs. test_time and "
+        "sealed can't: a calendar-year company files its 10-K in February or March, which falls in the gap "
+        "before test_time and outside the sealed window. Their 10-Ks come from companies whose fiscal year "
+        "ends in another month, and from late filers, so a 10-K score there describes those companies, not "
+        "10-Ks in general. Scores are reported per form, with the power each form allows.",
         f"- A company had to file in its group's windows to be sampled ({no_window} were rejected for not doing "
         f"so). For sealed, whose window is {w['sealed'][0]} to {w['sealed'][1]}, that favours calendar-year "
         "reporters, whose third-quarter 10-Q falls inside it.",
@@ -214,6 +237,12 @@ def render(cfg: DatasetConfig, uni: dict, con: dict, doc: dict, power: dict | No
         "operating companies and are included. Their formulaic text is handled by near-duplicate clustering.",
         "- A filing shared by co-registrants (a parent and its utility subsidiary, say) is stored once, under the "
         "company fetched first.",
+        "- Related companies in different groups (the same combined filing, or a successor) are scored only in "
+        "the earliest group: "
+        + "; ".join(" and ".join(labels.get(c, f"CIK {c}") for c in family) for family in cfg.related_families)
+        + ". They were found by two signs in the filing index, a filer that is another universe company and a "
+        "document name only two or three companies share. A relation that leaves neither sign (two funds run by "
+        "one sponsor, say) is not caught.",
         "- One language (English), one set of accounting rules (US GAAP), and only companies listed on NYSE or "
         "Nasdaq that file 10-Ks and 10-Qs: no OTC companies, no foreign issuers filing 20-F or 40-F.",
         "",

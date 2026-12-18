@@ -49,6 +49,7 @@ def test_fixed_zero_ignores_the_text(text):
 @pytest.mark.parametrize(
     "text, expected",
     [("two", 2), ("Three", 3), ("twenty-one", 21), ("one hundred and five", 105), ("no", 0), ("None", 0),
+     ("nil", 0), ("Nil", 0), (" nil ", 0),  # the SEC accepts nil; the first build found it 211 times
      ("three million", 3_000_000), ("twelve thousand five hundred", 12_500)],
 )
 def test_num_words_en(text, expected):

@@ -83,11 +83,16 @@ def required_examples(delta: float, p_disc: float, icc: float, cluster_size: flo
 
 
 def analyse(rows: list[dict]) -> dict:
-    """rows: the manifest (split, cik, accession, n_target). Returns a result per evaluation split."""
+    """rows: the manifest (split, cik, accession, n_target, and form if present). Returns a result per
+    evaluation split: all examples, those with facts, and each form on its own. The evaluation splits
+    are mostly 10-Qs (test_time and sealed by the calendar), so a 10-K score needs its own power."""
     out = {"planning": PLANNING, "target_points": TARGET_POINTS, "cluster_unit": CLUSTER, "splits": {}}
     for split, unit in CLUSTER.items():
         mine = [r for r in rows if r["split"] == split]
-        for subset, chosen in (("all", mine), ("positives", [r for r in mine if r["n_target"]])):
+        subsets = [("all", mine), ("positives", [r for r in mine if r["n_target"]])]
+        subsets += [(form, [r for r in mine if r["form"] == form])
+                    for form in sorted({r["form"] for r in mine if "form" in r})]
+        for subset, chosen in subsets:
             sizes = sorted(Counter(r[unit] for r in chosen).values())
             plan = mde(sizes, PLANNING["p_disc"], PLANNING["icc"], PLANNING["alpha"], PLANNING["power"])
             entry = {
@@ -104,8 +109,10 @@ def analyse(rows: list[dict]) -> dict:
 
 
 def main(args) -> int:
-    rows = pq.read_table(Path(args.manifests) / "examples.parquet",
-                         columns=["split", "cik", "accession", "n_target"]).to_pylist()
+    path = Path(args.manifests) / "examples.parquet"
+    columns = ["split", "cik", "accession", "n_target"]
+    columns += ["form"] if "form" in pq.read_schema(path).names else []
+    rows = pq.read_table(path, columns=columns).to_pylist()
     result = analyse(rows)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(result, indent=1) + "\n")
@@ -122,4 +129,8 @@ def main(args) -> int:
             ok &= a["meets_target"]
         print(f"{split:12} {a['examples']:7,} examples in {a['clusters']:5,} clusters ({CLUSTER[split]}), "
               f"design effect {a['design_effect']:.2f}: detects {a['mde_points']:.2f} points  {verdict}")
+        for form in (k for k in r if k not in ("all", "positives")):
+            f = r[form]
+            print(f"  {form:10} {f['examples']:7,} examples in {f['clusters']:5,} clusters: "
+                  f"detects {f['mde_points']:.2f} points (reported, no target)")
     return 0 if ok else 1
