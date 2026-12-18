@@ -1,0 +1,8 @@
+{
+ "seed": 0,
+ "n": 150,
+ "population": {
+  "positive": 11110,
+  "negative": 45926
+ }
+}
