@@ -125,7 +125,7 @@ uv run filing-extract card
 | `filing-extract dataset` | Build examples, cluster near-duplicates, assign splits, write manifests and the sealed hash |
 | `filing-extract leakcheck` | Rerun every leak check from the committed manifests alone |
 | `filing-extract power` | The smallest difference each evaluation split can detect, clustered by company or filing |
-| `filing-extract audit sample \| score` | Draw a sample for a person to check; score their verdicts with Wilson intervals |
+| `filing-extract audit sample \| review \| score` | Draw a sample for a person to check; go through it one example at a time in the terminal; score the verdicts with Wilson intervals |
 | `filing-extract card` | Write the dataset card from the configs, manifests and reports |
 
 ## How it works

@@ -239,7 +239,8 @@ at the planning values; sealed and dev are reported.
 Automatic, in every build (not sealed): how many listed facts' magnitude words agree with their
 tags, how many have no magnitude word, how many passages hold amounts no tag covers. By hand:
 `audit sample` draws 150 examples from train and dev (60% with facts, 40% without), with each listed
-number marked; a person marks each correct, wrong (with an error type) or unsure; `audit score`
+number marked; a person marks each correct, wrong (with an error type) or unsure, one example at a
+time with `audit review` (it saves after every answer and resumes where it stopped); `audit score`
 gives agreement with Wilson intervals per stratum and weighted to the population. Never from test
 or sealed.
 
@@ -388,7 +389,8 @@ uv run filing-extract concepts
 uv run filing-extract dataset
 uv run filing-extract leakcheck
 uv run filing-extract power
-uv run filing-extract audit sample                     # then fill in reports/phase2/audit/sheet.csv
+uv run filing-extract audit sample
+uv run filing-extract audit review                     # by hand: a verdict for every example
 uv run filing-extract audit score
 uv run filing-extract card
 ```
@@ -400,8 +402,9 @@ anyone; then fetch, build, and rerun everything from `concepts`.
 
 ## Open items
 
-- The hand audit: 150 examples from train and dev, checked by a person (`audit sample`, then
-  `audit score`), in a follow-up pull request. Until then the card reports automatic checks only.
+- The hand audit: 150 examples from train and dev, checked by a person (`audit sample`, `audit
+  review`, then `audit score`), in a follow-up pull request. The sample is committed (#4); the
+  verdicts aren't yet. Until then the card reports automatic checks only.
 - Phase 3 replaces the power analysis' planning values with measured ones.
 - The manifest's `n_target` column tells, for every sealed example, how many facts it holds. The
   power analysis needs it to count positives; computing sealed's power inside `dataset` and

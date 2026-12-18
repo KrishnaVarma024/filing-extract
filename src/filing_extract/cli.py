@@ -203,11 +203,11 @@ def parser() -> argparse.ArgumentParser:
     pw.set_defaults(func=_module_main("power"))
 
     a = sub.add_parser("audit", help="label-noise audit: automatic checks, and a sample for a human to check")
-    a.add_argument("action", choices=["sample", "score"])
-    _common(a, "data_dir")
+    a.add_argument("action", choices=["sample", "review", "score"])
+    _common(a, "data_dir", "concepts")
     a.add_argument("--n", type=int, default=150)
     a.add_argument("--seed", type=int, default=0)
-    a.add_argument("--sheet", default="reports/phase2/audit/sheet.csv", help="the sample to fill in, then score")
+    a.add_argument("--sheet", default="reports/phase2/audit/sheet.csv", help="the sample to review, then score")
     a.add_argument("--out", default="reports/phase2/audit/result.json")
     a.set_defaults(func=_module_main("audit"))
 
